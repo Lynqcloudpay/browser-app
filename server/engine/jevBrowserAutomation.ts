@@ -793,20 +793,21 @@ export class ChannelBrowserAgent {
       const end = Date.now() + ms;
       while (Date.now() < end) {
         if ((await sentCount()) > before) return true;
-        // Pages without the heading (none seen on ChatGPT so far): an emptied box is the proof.
-        if (before === 0 && (await sentCount()) === 0 && !(await boxText())) return true;
+        // If ChatGPT already started writing (Stop button visible) or consumed the text from the box,
+        // the message was sent — never type it a second time (virtualized long chats can keep sentCount flat).
+        if (await this.chatGptIsWriting(page)) return true;
+        if (!(await boxText())) return true;
         await page.waitForTimeout(500);
       }
       return false;
     };
     await pressSend();
     if (await wasSent(10_000)) return true;
-    console.warn('[ChannelBrowserAgent] The message did not show up in the chat; sending it again.');
+    console.warn('[ChannelBrowserAgent] The message is still in the box; pressing send again.');
     await element.click({ force: true }).catch(() => {});
-    if (!(await boxText())) await page.keyboard.insertText(promptText);
     await pressSend();
     if (await wasSent(10_000)) return true;
-    throw new Error('The message to ChatGPT was not sent (it never showed up in the chat).');
+    throw new Error('The message to ChatGPT was not sent (it stayed in the box).');
   }
 
   /**
