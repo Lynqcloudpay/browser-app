@@ -3876,6 +3876,12 @@ export class ChannelBrowserAgent {
         await page.waitForTimeout(800);
       }
 
+      // Crop step: Instagram's website crops a new upload to a SQUARE by default, so a vertical Reel showed dark bars above
+      // and below. Choose "Original" (the video's own 9:16 shape) in the crop menu before going on.
+      const cropOk = await setInstagramCropOriginal(page).catch(() => false);
+      console.log(`[ChannelBrowserAgent] Instagram crop: ${cropOk ? 'Original (full vertical video)' : 'could not choose Original; Instagram may crop it'}`);
+      if (!cropOk) await snap('crop_not_original');
+
       // Click Next twice (Crop -> Edit/Cover -> Caption/Share)
       for (let step = 0; step < 2; step++) {
         // On the Edit step, use the app's chosen frame as the cover. Grok's first frame is the channel's reference image,
@@ -3905,7 +3911,7 @@ export class ChannelBrowserAgent {
 
       // Fill caption
       const cleanTitle = title.replace(/\s*\(ChatGPT Browser\)\s*/gi, '').replace(/^["']|["']$/g, '').trim();
-      const caption = [cleanTitle, hook].filter(Boolean).join('\n\n').slice(0, 2200);
+      const caption = reelCaption(cleanTitle, hook);
       const captionBox = page
         .locator('div[role="dialog"] div[role="textbox"][contenteditable="true"], div[aria-label*="caption" i][contenteditable="true"], textarea[aria-label*="caption" i]')
         .filter({ visible: true })
@@ -4124,7 +4130,7 @@ export class ChannelBrowserAgent {
 
       // Fill Reel caption
       const cleanTitle = title.replace(/\s*\(ChatGPT Browser\)\s*/gi, '').replace(/^["']|["']$/g, '').trim();
-      const caption = [cleanTitle, hook].filter(Boolean).join('\n\n').slice(0, 2200);
+      const caption = reelCaption(cleanTitle, hook);
       const descBox = page
         .locator('div[role="textbox"][aria-label*="Describe your reel" i], div[role="textbox"][contenteditable="true"], textarea[placeholder*="Describe your reel" i]')
         .filter({ visible: true })
@@ -4759,12 +4765,31 @@ export class ChannelBrowserAgent {
 
     // Instagram and Facebook get one clean copy of the video (no embedded cover picture stream, plain AAC sound): with
     // Grok's raw file Instagram showed the Reel as having no audio. If the copy cannot be made, the original is used.
+    // Sound: Instagram's website has no sound library, so a TikTok library sound cannot be added there. When the channel
+    // has music on and a song file is attached ("Your song", e.g. the same song TikTok uses), that song replaces Grok's
+    // sound (Mr. Banana's prompts ask Grok for a SILENT video, so the Reel had no audio at all).
     let reelsFile: Promise<string> | null = null;
     const reelsVideo = () =>
-      (reelsFile ??= makeReelsCopy(input.videoPath).catch((err: any) => {
-        console.warn(`[ChannelBrowserAgent-${this.channelId}] Clean Reels copy failed, uploading the original file: ${err?.message || err}`);
-        return input.videoPath;
-      }));
+      (reelsFile ??= (async () => {
+        let source = input.videoPath;
+        const ch = getChannel(this.channelId);
+        const musicOn = !!ch && (ch.tiktok_audio !== 'original' || ch.youtube_audio !== 'original');
+        const song = songPath(this.channelId);
+        if (jobRow?.format !== 'claude_film' && musicOn) {
+          if (song) {
+            source = await makeVideoWithSong(input.videoPath, song).catch((err: any) => {
+              console.warn(`[ChannelBrowserAgent-${this.channelId}] Adding the song for Instagram/Facebook failed, using Grok's sound: ${err?.message || err}`);
+              return input.videoPath;
+            });
+          } else {
+            say('Instagram/Facebook: no song file is attached on the channel page (Sound → Your song), so the Reel keeps Grok\'s own sound.');
+          }
+        }
+        return makeReelsCopy(source).catch((err: any) => {
+          console.warn(`[ChannelBrowserAgent-${this.channelId}] Clean Reels copy failed, uploading the original file: ${err?.message || err}`);
+          return source;
+        });
+      })());
 
     const instagramTask = async () => {
       if (!input.instagram) return;
@@ -5429,6 +5454,45 @@ export async function tikTokVideoLink(page: Page, title = ''): Promise<string | 
     )
     .catch(() => []);
   return pickTikTokLink(items, title);
+}
+
+/**
+ * Caption for a Reel: the title, then the hashtag line. ChatGPT's title card is often "Title! 🍌 #MrBanana …", so the
+ * hook already starts with the title; then only the hook is used (the caption showed the title twice). Pure, for tests.
+ */
+export function reelCaption(title: string, hook: string): string {
+  const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const t = squash(title);
+  const parts = t && squash(hook).includes(t) ? [hook] : [title, hook];
+  return parts.map((p) => p.trim()).filter(Boolean).join('\n\n').slice(0, 2200);
+}
+
+/**
+ * Instagram's Crop step: the crop button (an icon labelled "Select crop", bottom-left of the preview) opens a menu with
+ * Original / 1:1 / 4:5 / 16:9. Pick "Original" so the 9:16 video is not cut to a square. True when Original was clicked.
+ */
+export async function setInstagramCropOriginal(page: Page): Promise<boolean> {
+  const dialog = page.locator('[role="dialog"]').filter({ visible: true }).last();
+  const cropBtn = dialog
+    .locator('[role="button"]:has(svg[aria-label="Select crop" i]), button:has(svg[aria-label="Select crop" i])')
+    .filter({ visible: true })
+    .last();
+  if (!(await cropBtn.waitFor({ state: 'visible', timeout: 10000 }).then(() => true).catch(() => false))) return false;
+  await cropBtn.click({ timeout: 5000 });
+  const original = dialog
+    .getByText(/^\s*Original\s*$/i)
+    .or(dialog.locator('[role="button"]:has(svg[aria-label*="photo outline" i]), button:has(svg[aria-label*="photo outline" i])'))
+    .filter({ visible: true })
+    .first();
+  if (!(await original.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false))) {
+    await cropBtn.click({ timeout: 3000 }).catch(() => {}); // close the menu again
+    return false;
+  }
+  await original.click({ timeout: 5000 });
+  await page.waitForTimeout(600);
+  await cropBtn.click({ timeout: 3000 }).catch(() => {}); // close the menu so it does not cover Next
+  await page.waitForTimeout(300);
+  return true;
 }
 
 /**

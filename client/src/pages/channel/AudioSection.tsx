@@ -214,6 +214,7 @@ export function AudioSection({
 
   const songNeeded = channel.tiktok_audio === 'my_song' || channel.youtube_audio === 'my_song';
   const sound = channel.tiktok_sound;
+  const reelsOn = !!channel.post_instagram || !!channel.post_facebook;
 
   return (
     <Section title="Sound" description="Choose whether videos get music, or keep the sound Grok made.">
@@ -232,11 +233,20 @@ export function AudioSection({
 
       {musicOn && (
         <>
-          {songNeeded && (
+          {(songNeeded || reelsOn) && (
             <>
               <AudioFile channelId={channel.id} slot="song" title="Your song" file={channel.songFile} onChanged={onChanged} />
-              {!channel.songFile && (
+              {reelsOn && (
+                <p className="text-[13px] text-ink-soft">
+                  Instagram and Facebook use this song (their websites have no sound library). Attach the same song TikTok uses,
+                  e.g. Chicken Banana, so every platform sounds the same.
+                </p>
+              )}
+              {!channel.songFile && songNeeded && (
                 <p className="text-[14px] font-medium text-honey-ink">Attach your song, or videos set to "My song" will not post.</p>
+              )}
+              {!channel.songFile && reelsOn && !songNeeded && (
+                <p className="text-[14px] font-medium text-honey-ink">No song attached: Instagram and Facebook keep Grok's own sound.</p>
               )}
             </>
           )}

@@ -9,7 +9,7 @@ import { AddressInfo } from 'net';
 import { createApp } from '../server/index';
 import { shutdownAllAgents } from '../server/engine/agentRegistry';
 import { addMusicBed, audioToolsAvailable, detectSongExtension, makeMutedVideo, makeVideoWithSong, makeReelsCopy, mediaDuration } from '../server/engine/audioMix';
-import { parseSoundQuery, parseTikTokSoundLink, pickSoundResult, tikTokRowsFor } from '../server/engine/jevBrowserAutomation';
+import { parseSoundQuery, parseTikTokSoundLink, pickSoundResult, tikTokRowsFor, reelCaption } from '../server/engine/jevBrowserAutomation';
 
 const ffprobeStreams = (file: string) =>
   execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).toString().trim().split('\n');
@@ -30,6 +30,12 @@ async function run(): Promise<void> {
   assert.strictEqual(pickSoundResult(rows, 'Chicken Banana', 'Crazy Music Channel'), 3, 'artist picks the exact one');
   assert.strictEqual(pickSoundResult(rows, 'phonk'), 1, 'partial title when there is no exact one');
   assert.strictEqual(pickSoundResult(rows, 'Baby Shark'), -1, 'never a wrong song');
+  assert.strictEqual(
+    reelCaption('The Happiest Little Quokka Started a Dance Battle!', 'The Happiest Little Quokka Started a Dance Battle! 🍌🐾 #MrBanana #FYP'),
+    'The Happiest Little Quokka Started a Dance Battle! 🍌🐾 #MrBanana #FYP',
+    'a hashtag line that already holds the title is not doubled'
+  );
+  assert.strictEqual(reelCaption('Big Dance', '#MrBanana #FYP'), 'Big Dance\n\n#MrBanana #FYP', 'title, then hashtags');
   assert.strictEqual(pickSoundResult(rows, 'Chicken Banana', 'CrazyMusicChannel'), 3, 'creator name from the sound page (no spaces) still matches');
 
   // 1a. Pasted TikTok sound links
