@@ -6,6 +6,7 @@ import { route } from './helpers';
 import { libraryRouter } from './library';
 import { filmsRouter } from './films';
 import { systemRouter } from './system';
+import { pictureChannelsRouter } from './pictureChannels';
 import { listRuns, lastRun } from '../engine/runs';
 import { startRun, getRunStatus, cancelRun, postedTodayCount, isRunBusy } from '../engine/dailyRunner';
 import db from '../db/database';
@@ -111,6 +112,7 @@ function channelView(c: Channel) {
 apiRouter.use(systemRouter);
 apiRouter.use(libraryRouter);
 apiRouter.use(filmsRouter);
+apiRouter.use(pictureChannelsRouter);
 
 apiRouter.get('/health', (req, res) => {
   res.json({

@@ -1,14 +1,18 @@
-import { Activity, Clapperboard, Film, Plus, Settings, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, Clapperboard, Film, Image, Plus, Settings, Sparkles } from 'lucide-react';
+import { api } from '../api';
 import { navigate, type Route } from '../hooks/useRoute';
 import { useAppData } from '../state/appData';
-import type { ChannelView } from '../types';
+import type { ChannelView, PictureChannelView } from '../types';
 import { cx } from '../cx';
 import { AppleGlyph } from './AppleGlyph';
 import { StatusDot, type DotTone } from './StatusDot';
+import { useToast } from './Toasts';
 
 const NAV = [
   { page: 'studio', href: '#/', label: 'Studio', icon: Clapperboard },
   { page: 'videos', href: '#/videos', label: 'Videos', icon: Film },
+  { page: 'pictures', href: '#/pictures', label: 'Pictures', icon: Image },
   { page: 'films', href: '#/films', label: 'Claude films', icon: Sparkles },
   { page: 'activity', href: '#/activity', label: 'Activity', icon: Activity },
   { page: 'settings', href: '#/settings', label: 'Settings', icon: Settings },
@@ -21,13 +25,50 @@ function channelTone(ch: ChannelView): DotTone {
   return 'idle';
 }
 
+function pictureChannelTone(ch: PictureChannelView): DotTone {
+  if (ch.runStatus.state === 'running') return 'running';
+  if (ch.runStatus.state === 'waiting_login' || ch.accounts.op.state === 'waiting_login') return 'waiting';
+  if (ch.runStatus.state === 'error') return 'error';
+  return 'idle';
+}
+
 const linkBase =
   'flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-[15px] font-medium whitespace-nowrap hover:bg-paper';
 
 /** Left rail on wide screens, top bar on narrow ones. */
-export function Rail({ current, channelId }: { current: Route['page']; channelId: number | null }) {
-  const { channels, overview, online, health } = useAppData();
+export function Rail({
+  current,
+  channelId,
+  pictureChannelId,
+}: {
+  current: Route['page'];
+  channelId: number | null;
+  pictureChannelId: number | null;
+}) {
+  const { channels, pictureChannels, overview, online, health, refresh } = useAppData();
+  const toast = useToast();
+  const [creatingPic, setCreatingPic] = useState(false);
+  const [newPicName, setNewPicName] = useState('');
+  const [savingPic, setSavingPic] = useState(false);
   const toReview = overview?.counts.heldForReview ?? 0;
+
+  const createPicChannel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newPicName.trim();
+    if (!name) return;
+    setSavingPic(true);
+    try {
+      const created = await api.createPictureChannel({ name });
+      setNewPicName('');
+      setCreatingPic(false);
+      refresh();
+      navigate(`#/picture-channel/${created.id}`);
+    } catch (err) {
+      toast.failure(err);
+    } finally {
+      setSavingPic(false);
+    }
+  };
 
   const connection =
     online === null
@@ -95,6 +136,65 @@ export function Rail({ current, channelId }: { current: Route['page']; channelId
               <Plus className="size-4 shrink-0" aria-hidden="true" />
               New channel
             </button>
+          </li>
+        </ul>
+      </nav>
+
+      <nav aria-label="Picture Channels" className="hidden min-[900px]:block min-[900px]:mt-6 min-[900px]:px-3">
+        <p className="px-3 pb-2 text-[13px] font-semibold text-ink-soft">Picture Channels</p>
+        <ul className="space-y-0.5">
+          {(pictureChannels ?? []).map((ch) => (
+            <li key={ch.id}>
+              <a
+                href={`#/picture-channel/${ch.id}`}
+                aria-current={pictureChannelId === ch.id ? 'page' : undefined}
+                className={cx(linkBase, 'w-full', pictureChannelId === ch.id ? 'bg-leaf-wash' : 'text-ink')}
+              >
+                <StatusDot tone={pictureChannelTone(ch)} />
+                <span className="min-w-0 truncate">{ch.name}</span>
+              </a>
+            </li>
+          ))}
+          <li>
+            {creatingPic ? (
+              <form onSubmit={(e) => void createPicChannel(e)} className="mt-1 space-y-2 rounded-[10px] border border-line bg-paper p-2.5">
+                <input
+                  value={newPicName}
+                  onChange={(e) => setNewPicName(e.target.value)}
+                  placeholder="Channel name (e.g. AI Models)"
+                  className="w-full rounded-[8px] border border-line bg-sheet px-2.5 py-1.5 text-[13px]"
+                  autoFocus
+                />
+                <div className="flex gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={savingPic}
+                    className="rounded-[8px] bg-apple px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {savingPic ? 'Adding…' : 'Create'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingPic(false);
+                      setNewPicName('');
+                    }}
+                    className="rounded-[8px] px-2 py-1 text-[12px] text-ink-soft hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreatingPic(true)}
+                className={cx(linkBase, 'w-full text-ink-soft hover:text-ink')}
+              >
+                <Plus className="size-4 shrink-0" aria-hidden="true" />
+                New picture channel
+              </button>
+            )}
           </li>
         </ul>
       </nav>

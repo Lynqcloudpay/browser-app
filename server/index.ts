@@ -7,9 +7,11 @@ import { initDatabase, db } from './db/database';
 import { apiRouter } from './routes/api';
 import { migrateLegacySchedule } from './engine/dailySchedule';
 import { shutdownAllAgents } from './engine/agentRegistry';
+import { shutdownAllPictureAgents } from './engine/pictureAutomation';
 import { HttpError } from './httpError';
 import { closeInterruptedRuns } from './engine/runs';
-import { ensureStorageDirs, REPO_ROOT, VIDEOS_DIR, FRAMES_DIR, THUMBNAILS_DIR } from './paths';
+import { closeInterruptedPictureRuns } from './engine/pictureRunner';
+import { ensureStorageDirs, REPO_ROOT, VIDEOS_DIR, FRAMES_DIR, THUMBNAILS_DIR, PICTURES_DIR } from './paths';
 
 // SERVER_PORT, not PORT: dev launchers set PORT for the Vite page (5173), and the /api proxy expects 3000.
 const PORT = Number(process.env.SERVER_PORT) || 3000;
@@ -67,9 +69,9 @@ export function createApp(): express.Express {
 
   app.use(express.json({ limit: '1mb' }));
 
-  // Generated media. Only the three output folders are served. Channel profiles, cookies (saved logins),
+  // Generated media. Only the output folders are served. Channel profiles, cookies (saved logins),
   // databases, JSON state and logs are never reachable through /media.
-  const deniedMedia = /(^|\/)(channels|logs)(\/|$)|\.db|\.json$/i;
+  const deniedMedia = /(^|\/)(channels|picture_channels|logs)(\/|$)|\.db|\.json$/i;
   app.use('/media', (req: Request, res: Response, next: NextFunction) => {
     let decoded = req.path;
     try {
@@ -81,6 +83,7 @@ export function createApp(): express.Express {
   app.use('/media/videos', express.static(VIDEOS_DIR));
   app.use('/media/frames', express.static(FRAMES_DIR));
   app.use('/media/thumbnails', express.static(THUMBNAILS_DIR));
+  app.use('/media/pictures', express.static(PICTURES_DIR));
   app.use('/media', (req: Request, res: Response) => res.status(404).json({ error: `Not found: ${req.path}` }));
 
   app.use('/api', apiRouter);
@@ -122,7 +125,7 @@ let shuttingDown = false;
 
 function startServer(): void {
   const app = createApp();
-  const interrupted = closeInterruptedRuns();
+  const interrupted = closeInterruptedRuns() + closeInterruptedPictureRuns();
   if (interrupted) console.log(`[KindredStudio] Closed out ${interrupted} run(s) that were interrupted by a restart.`);
   // Launchd schedule migration only does anything on a Mac with a legacy job present.
   migrateLegacySchedule().catch((e) => console.warn('[Schedule] Migration check error:', e.message));
@@ -150,6 +153,7 @@ function startServer(): void {
     console.log(`[KindredStudio] ${signal} received — shutting down.`);
     server.close();
     await shutdownAllAgents();
+    await shutdownAllPictureAgents();
     try {
       db.close();
     } catch {}

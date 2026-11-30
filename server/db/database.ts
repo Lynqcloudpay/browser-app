@@ -92,6 +92,52 @@ export function initDatabase(): void {
   `);
   addColumnIfMissing('trends', 'song', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('trends', 'moves', "TEXT NOT NULL DEFAULT ''");
+
+  // Picture Channels (completely separate from Video Channels: ChatGPT prompt -> Grok Image -> Instagram)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS picture_channels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      chatgpt_chat_url TEXT NOT NULL DEFAULT '',
+      chatgpt_chat_name TEXT NOT NULL DEFAULT '',
+      cta_footer TEXT NOT NULL DEFAULT '',
+      aspect_ratio TEXT NOT NULL DEFAULT '9:16',
+      schedule_enabled INTEGER NOT NULL DEFAULT 0,
+      schedule_times TEXT NOT NULL DEFAULT '["10:00"]',
+      keep_browser_open INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS picture_jobs (
+      id TEXT PRIMARY KEY,
+      channel_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      prompt TEXT NOT NULL DEFAULT '',
+      image_path TEXT NOT NULL,
+      state TEXT NOT NULL,
+      instagram_status TEXT NOT NULL DEFAULT 'pending',
+      instagram_share_url TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS picture_runs (
+      id TEXT PRIMARY KEY,
+      channel_id INTEGER NOT NULL,
+      trigger TEXT NOT NULL,
+      state TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      message TEXT,
+      job_id TEXT,
+      pid INTEGER,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_picture_jobs_channel ON picture_jobs(channel_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_picture_runs_channel ON picture_runs(channel_id, started_at);
+  `);
+
   db.exec(POST_MIGRATION_SQL);
 
   try {

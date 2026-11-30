@@ -8,6 +8,7 @@ storage/schedule_state.json
 storage/publish_targets.json
 storage/grok_settings.json
 storage/channels/
+storage/picture_channels/
 storage/logs/
 storage/account_status.json
 storage/test_interactive/
@@ -18,6 +19,8 @@ storage/frames/*
 !storage/frames/.gitkeep
 storage/thumbnails/*
 !storage/thumbnails/.gitkeep
+storage/pictures/*
+!storage/pictures/.gitkeep
 storage/*.db*
 .env
 .env.*

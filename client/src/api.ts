@@ -12,6 +12,10 @@ import type {
   FilmsInfo,
   FilmModel,
   Insights,
+  PictureChannelView,
+  PictureJob,
+  PictureRunRecord,
+  PictureRunStatus,
   SeriesSettings,
   SmartSettings,
   StorageStatus,
@@ -187,4 +191,50 @@ export const api = {
     request<Insights>(`/api/channels/${id}/smart`, { method: 'POST', json: patch }),
   refreshInsights: (id: number) =>
     request<{ started: true }>(`/api/channels/${id}/insights/refresh`, { method: 'POST', json: {} }),
+
+  // Picture Channels & Pictures
+  pictureChannels: () => request<{ channels: PictureChannelView[] }>('/api/picture-channels'),
+  pictureChannel: (id: number) => request<PictureChannelView>(`/api/picture-channels/${id}`),
+  createPictureChannel: (body: {
+    name: string;
+    chatgpt_chat_url?: string;
+    cta_footer?: string;
+    aspect_ratio?: string;
+  }) => request<PictureChannelView>('/api/picture-channels', { method: 'POST', json: body }),
+  patchPictureChannel: (id: number, patch: Partial<PictureChannelView>) =>
+    request<PictureChannelView>(`/api/picture-channels/${id}`, { method: 'PATCH', json: patch }),
+  deletePictureChannel: (id: number) =>
+    request<{ success: true }>(`/api/picture-channels/${id}`, { method: 'DELETE' }),
+  startPictureRun: (id: number, body: { noPost?: boolean } = {}) =>
+    request<PictureRunStatus>(`/api/picture-channels/${id}/run`, { method: 'POST', json: body }),
+  stopPictureRun: (id: number) =>
+    request<{ cancelled: boolean }>(`/api/picture-channels/${id}/stop`, { method: 'POST', json: {} }),
+  openPictureBrowser: (id: number) =>
+    request<{ success: boolean }>(`/api/picture-channels/${id}/open-browser`, { method: 'POST', json: {} }),
+  closePictureBrowser: (id: number) =>
+    request<{ success: boolean }>(`/api/picture-channels/${id}/close-browser`, { method: 'POST', json: {} }),
+  detectPictureChatGptUrl: (id: number) =>
+    request<{ found: boolean; url?: string; title?: string; message: string }>(
+      `/api/picture-channels/${id}/detect-chatgpt-url`,
+      { method: 'POST', json: {} }
+    ),
+  checkPictureAccounts: (id: number) =>
+    request<{ started: true }>(`/api/picture-channels/${id}/accounts/check`, { method: 'POST', json: {} }),
+  switchPictureAccount: (id: number, site: string) =>
+    request<{ started: true }>(`/api/picture-channels/${id}/accounts/${encodeURIComponent(site)}/switch`, {
+      method: 'POST',
+      json: {},
+    }),
+  cancelPictureAccounts: (id: number) =>
+    request<{ success: true }>(`/api/picture-channels/${id}/accounts/cancel`, { method: 'POST', json: {} }),
+  pictureRuns: (id: number, limit = 30) =>
+    request<{ runs: PictureRunRecord[] }>(`/api/picture-channels/${id}/runs${query({ limit })}`),
+  pictures: (channelId?: number | null) =>
+    request<{ pictures: PictureJob[] }>(`/api/pictures${query({ channel: channelId ?? undefined })}`),
+  publishPicture: (id: string) =>
+    request<{ ok: boolean; message: string; job: PictureJob }>(`/api/pictures/${id}/publish`, {
+      method: 'POST',
+      json: {},
+    }),
+  deletePicture: (id: string) => request<{ success: true }>(`/api/pictures/${id}`, { method: 'DELETE' }),
 };

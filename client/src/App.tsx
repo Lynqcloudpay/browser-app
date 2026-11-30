@@ -4,7 +4,9 @@ import { AppDataProvider } from './state/appData';
 import { useRoute } from './hooks/useRoute';
 import { StudioPage } from './pages/StudioPage';
 import { ChannelPage } from './pages/ChannelPage';
+import { PictureChannelPage } from './pages/PictureChannelPage';
 import { VideosPage } from './pages/VideosPage';
+import { PicturesPage } from './pages/PicturesPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { FilmsPage } from './pages/FilmsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -30,11 +32,17 @@ function Shell() {
       >
         Skip to content
       </a>
-      <Rail current={route.page} channelId={route.page === 'channel' ? route.id : null} />
+      <Rail
+        current={route.page}
+        channelId={route.page === 'channel' ? route.id : null}
+        pictureChannelId={route.page === 'picture-channel' ? route.id : null}
+      />
       <main id="main" tabIndex={-1} className="w-full max-w-[1080px] px-4 pt-6 pb-16 focus:outline-none min-[900px]:px-10 min-[900px]:pt-10">
         {route.page === 'studio' && <StudioPage openNew={route.openNew} />}
         {route.page === 'channel' && <ChannelPage key={route.id} id={route.id} />}
+        {route.page === 'picture-channel' && <PictureChannelPage key={route.id} id={route.id} />}
         {route.page === 'videos' && <VideosPage channel={route.channel} />}
+        {route.page === 'pictures' && <PicturesPage channel={route.channel} />}
         {route.page === 'films' && <FilmsPage />}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'settings' && <SettingsPage />}

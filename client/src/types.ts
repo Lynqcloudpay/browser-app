@@ -314,3 +314,67 @@ export interface FilmsInfo {
   models: FilmModel[];
   status: FilmStatus;
 }
+
+export type PictureAspectRatio = '9:16' | '4:5' | '3:4' | '1:1';
+export type PictureAccountKey = 'chatgpt' | 'grok' | 'instagram';
+
+export interface PictureRunStatus {
+  state: RunState;
+  stage?: 'login' | 'chatgpt' | 'grok' | 'post' | 'finished';
+  step: string;
+  trigger?: 'button' | 'schedule' | 'republish';
+  runId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+export interface PictureChannelView {
+  id: number;
+  name: string;
+  chatgpt_chat_url: string;
+  chatgpt_chat_name: string;
+  cta_footer: string;
+  aspect_ratio: PictureAspectRatio;
+  schedule_enabled: boolean;
+  schedule_times: string[];
+  keep_browser_open: boolean;
+  created_at: string;
+  updated_at: string;
+  runStatus: PictureRunStatus;
+  accounts: {
+    sites: AccountSite[];
+    op: AccountOp;
+  };
+  browserOpen: boolean;
+}
+
+export interface PictureJob {
+  id: string;
+  channel_id: number;
+  channel_name: string;
+  title: string;
+  caption: string;
+  prompt: string;
+  image_path: string;
+  image_url: string;
+  state: 'ready_to_publish' | 'published' | 'submitted' | 'failed';
+  instagram_status: string;
+  instagram_share_url: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PictureRunRecord {
+  id: string;
+  channel_id: number;
+  channel_name: string;
+  trigger: string;
+  state: string;
+  stage: string;
+  message: string;
+  job_id: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
