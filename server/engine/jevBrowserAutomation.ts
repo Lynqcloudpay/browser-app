@@ -5481,8 +5481,15 @@ export function normalizePromptText(text: string): string {
   return (text || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** How much of a prompt's beginning identifies it. (Prompts differ in the very first sentence: the guest animal.) */
-const PROMPT_KEY_CHARS = 300;
+/**
+ * A prompt as letters and digits only, so case, spacing, punctuation and markdown (a clipboard copy keeps "**", the page
+ * text does not) never make the same prompt look different. The WHOLE prompt is compared, never just its beginning:
+ * Mr. Banana's chat opens every prompt with the same ~400 characters of boilerplate (the guest animal comes later), and
+ * comparing only the first 300 characters made every new reply look old, so the run waited on ChatGPT until it timed out.
+ */
+function promptKey(text: string): string {
+  return normalizePromptText(text).replace(/[^\p{L}\p{N}]+/gu, '');
+}
 
 /** True if the prompt's last line is a settings line such as "10 seconds • Vertical 9:16 • 720p • …" (the reply is complete). */
 export function endsWithSettingsLine(prompt: string): boolean {
@@ -5493,15 +5500,15 @@ export function endsWithSettingsLine(prompt: string): boolean {
 
 /** True if this prompt was already on the page before "next" was sent, i.e. it belongs to an OLD reply. */
 export function isOldPrompt(candidate: string, pageTextBeforeNormalized: string): boolean {
-  const key = normalizePromptText(candidate).slice(0, PROMPT_KEY_CHARS);
-  return key.length >= 60 && pageTextBeforeNormalized.includes(key);
+  const key = promptKey(candidate);
+  return key.length >= 50 && promptKey(pageTextBeforeNormalized).includes(key);
 }
 
-/** True if a prompt with the same beginning was already used for one of these earlier videos. */
+/** True if this exact prompt (whole text) was already used for one of these earlier videos. */
 export function promptWasUsedBefore(candidate: string, previousPrompts: string[]): boolean {
-  const key = normalizePromptText(candidate).slice(0, PROMPT_KEY_CHARS);
-  if (key.length < 60) return false;
-  return previousPrompts.some((p) => normalizePromptText(p).slice(0, PROMPT_KEY_CHARS) === key);
+  const key = promptKey(candidate);
+  if (key.length < 50) return false;
+  return previousPrompts.some((p) => promptKey(p) === key);
 }
 
 export function isRetryableError(err: any): boolean {

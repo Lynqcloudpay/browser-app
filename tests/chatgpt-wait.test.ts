@@ -125,6 +125,18 @@ async function main(): Promise<void> {
     assert(!isOldPrompt('short', before), 'text too short to identify is never called old');
     assert(promptWasUsedBefore(oldPrompt, ['something else entirely that is long enough to count as a prompt text', oldPrompt]), 'a prompt used for an earlier video is refused');
     assert(!promptWasUsedBefore(newPrompt, [oldPrompt]), 'a prompt never used before is allowed');
+    // Mr. Banana's chat opens every prompt with the same long boilerplate; the guest animal only comes ~400 chars in.
+    const boiler =
+      'Create a spectacular 10-second, vertical 9:16, 720p, SILENT 3D animated dance video using the uploaded ORIGINAL Mr. Banana image.\n\n' +
+      'IMPORTANT: Animate the EXACT character in the uploaded image. Treat his appearance as a FIXED design. Do not recreate, redesign, ' +
+      'reshape, or reinterpret him. His face, body, proportions, and features must stay identical in every frame. Exactly ONE Mr. Banana.\n\n';
+    const oldBanana = boiler + 'Add ONE adorable baby pudu as his dance partner.\n\n10 seconds. Vertical 9:16. 720p. Seamless loop.';
+    const newBanana = boiler + 'Add ONE adorable fluffy baby polar bear as his dance partner.\n\n10 seconds. Vertical 9:16. 720p. Seamless loop.';
+    const bananaBefore = normalizePromptText(`next Writing ${oldBanana} Writing title #MrBanana you said: next`);
+    assert(isOldPrompt(oldBanana, bananaBefore), 'the old Mr. Banana prompt is OLD');
+    assert(!isOldPrompt(newBanana, bananaBefore), 'a new prompt with the same long opening is NEW');
+    assert(!promptWasUsedBefore(newBanana, [oldBanana]), 'a new prompt with the same long opening was not used before');
+    assert(promptWasUsedBefore(newBanana.replace('polar bear', '**polar bear**'), [newBanana]), 'markdown does not hide a reused prompt');
     console.log('ok old/new prompt rules');
 
     const agent = getAgent(1);
