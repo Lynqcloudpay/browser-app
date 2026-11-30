@@ -6,7 +6,7 @@ import { promisify } from 'util';
 import db from '../db/database';
 import { HttpError } from '../httpError';
 import { PICTURE_CHANNELS_DIR, REPO_ROOT } from '../paths';
-import { cleanTimes, normalizeTimes, parseTime, LAUNCHD_LOG_DIR } from './dailySchedule';
+import { cleanTimes, normalizeTimes, parseTime, LAUNCHD_LOG_DIR, MIN_GAP_MINUTES, MAX_POSTS_PER_DAY } from './dailySchedule';
 
 const execFileAsync = promisify(execFile);
 const execFileP = promisify(execFile);
@@ -415,4 +415,57 @@ export function recordPictureChannelRun(
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(st, null, 2));
   return st;
+}
+
+/**
+ * Generate a daily list of `HH:MM` slots for a Picture Channel:
+ *  - `random`: N random times across the day (00:00–23:59) spaced at least MIN_GAP_MINUTES (30 min) apart.
+ *  - `interval`: evenly spaced every `intervalHours` hours (1=hourly, 2, 3, 4, 6, 8, 12) from `startTime`.
+ */
+export function generatePictureScheduleTimes(opts: {
+  mode: 'random' | 'interval';
+  postsPerDay: number;
+  intervalHours?: number;
+  startTime?: string;
+  rng?: () => number;
+}): string[] {
+  const count = Number(opts.postsPerDay);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_POSTS_PER_DAY) {
+    throw new HttpError(400, `Posts per day must be between 1 and ${MAX_POSTS_PER_DAY}.`);
+  }
+  const toHHMM = (mins: number) => `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
+
+  if (opts.mode === 'interval') {
+    const intervalHours = Number(opts.intervalHours ?? 1);
+    if (!Number.isFinite(intervalHours) || intervalHours < 1 || intervalHours > 24) {
+      throw new HttpError(400, 'Interval hours must be between 1 and 24.');
+    }
+    const stepMins = Math.round(intervalHours * 60);
+    if (stepMins < MIN_GAP_MINUTES) {
+      throw new HttpError(400, `Interval must be at least ${MIN_GAP_MINUTES} minutes.`);
+    }
+    let startMins = 0;
+    if (opts.startTime) {
+      try {
+        const parsed = parseTime(opts.startTime);
+        startMins = parsed.hour * 60 + parsed.minute;
+      } catch (err: any) {
+        throw new HttpError(400, err?.message || 'Invalid start time.');
+      }
+    }
+    const mins: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = startMins + i * stepMins;
+      if (t >= 24 * 60) break;
+      mins.push(t);
+    }
+    return mins.map(toHHMM);
+  }
+
+  // Random mode: pick `count` sorted offsets in [0, slack] and spread by MIN_GAP_MINUTES so every gap >= 30m.
+  const rng = opts.rng ?? Math.random;
+  const maxMin = 24 * 60 - 1;
+  const slack = maxMin - (count - 1) * MIN_GAP_MINUTES;
+  const offsets = Array.from({ length: count }, () => Math.floor(rng() * (slack + 1))).sort((a, b) => a - b);
+  return offsets.map((o, i) => toHHMM(o + i * MIN_GAP_MINUTES));
 }

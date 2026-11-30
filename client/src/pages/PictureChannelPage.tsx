@@ -44,6 +44,10 @@ export function PictureChannelPage({ id }: { id: number }) {
   const [ratioDraft, setRatioDraft] = useState<PictureAspectRatio>('9:16');
   const [timesDraft, setTimesDraft] = useState<string[]>(['10:00']);
   const [newTime, setNewTime] = useState('14:00');
+  const [schedMode, setSchedMode] = useState<'random' | 'interval' | 'custom'>('random');
+  const [postsPerDay, setPostsPerDay] = useState<number>(6);
+  const [intervalHours, setIntervalHours] = useState<number>(2);
+  const [intervalStart, setIntervalStart] = useState<string>('08:00');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [showRuns, setShowRuns] = useState(false);
   const [showPics, setShowPics] = useState(false);
@@ -66,6 +70,7 @@ export function PictureChannelPage({ id }: { id: number }) {
         setCtaDraft(ch.cta_footer);
         setRatioDraft(ch.aspect_ratio);
         setTimesDraft(ch.schedule_times);
+        if (ch.schedule_times.length > 0) setPostsPerDay(ch.schedule_times.length);
       }
     } catch (err: any) {
       if (err?.status === 404) setMissing(true);
@@ -533,7 +538,7 @@ export function PictureChannelPage({ id }: { id: number }) {
       </Section>
 
       {/* Daily schedule */}
-      <Section title="Daily schedule" description="Automatically generate and post one picture to Instagram at these times (this Mac only).">
+      <Section title="Daily schedule" description="Choose how many AI model pictures to generate and post per day — at random hours, every X hours, or custom times (this Mac only).">
         <div className="space-y-4 rounded-[12px] border border-line bg-sheet p-4">
           <Switch
             checked={channel.schedule_enabled}
@@ -544,53 +549,178 @@ export function PictureChannelPage({ id }: { id: number }) {
             Enable daily schedule
           </Switch>
 
-          <div className="flex flex-wrap gap-2">
-            {timesDraft.map((t) => (
-              <span key={t} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper px-3 py-1 text-[14px] font-medium">
-                {t}
-                {timesDraft.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setTimesDraft((prev) => prev.filter((x) => x !== t))}
-                    className="text-ink-soft hover:text-apple-deep"
-                    aria-label={`Remove ${t}`}
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
+          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+            {(
+              [
+                { id: 'random', label: 'Random hours' },
+                { id: 'interval', label: 'Every X hours' },
+                { id: 'custom', label: 'Custom times' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSchedMode(tab.id)}
+                className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold ${
+                  schedMode === tab.id ? 'bg-ink text-white' : 'border border-line bg-paper text-ink hover:border-ink-soft'
+                }`}
+              >
+                {tab.label}
+              </button>
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="time"
-              value={newTime}
-              onChange={(e) => setNewTime(e.target.value)}
-              className="rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
-            />
-            <Button
-              size="sm"
-              icon={<Plus className="size-3.5" />}
-              onClick={() => {
-                if (!timesDraft.includes(newTime)) {
-                  setTimesDraft((prev) => [...prev, newTime].sort());
-                }
-              }}
-            >
-              Add time
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              busy={busyAction === 'schedTimes'}
-              onClick={() =>
-                void savePatch({ schedule_times: timesDraft, schedule_enabled: channel.schedule_enabled }, 'Schedule times saved.', 'schedTimes')
-              }
-            >
-              Save schedule
-            </Button>
+          {schedMode === 'random' && (
+            <div className="flex flex-wrap items-end gap-3 rounded-[10px] bg-paper p-3">
+              <div>
+                <label className="block text-[13px] font-semibold">Posts per day (1–48)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={48}
+                  value={postsPerDay}
+                  onChange={(e) => setPostsPerDay(Math.max(1, Math.min(48, Number(e.target.value) || 1)))}
+                  className="mt-1 w-28 rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
+                />
+              </div>
+              <Button
+                size="sm"
+                busy={busyAction === 'schedPreview'}
+                onClick={async () => {
+                  setBusyAction('schedPreview');
+                  try {
+                    const res = await api.previewPictureSchedule(id, { mode: 'random', postsPerDay });
+                    setTimesDraft(res.times);
+                  } catch (err) {
+                    toast.failure(err);
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
+              >
+                Generate / Shuffle random hours
+              </Button>
+            </div>
+          )}
+
+          {schedMode === 'interval' && (
+            <div className="flex flex-wrap items-end gap-3 rounded-[10px] bg-paper p-3">
+              <div>
+                <label className="block text-[13px] font-semibold">Repeat</label>
+                <select
+                  value={intervalHours}
+                  onChange={(e) => setIntervalHours(Number(e.target.value))}
+                  className="mt-1 rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
+                >
+                  <option value={1}>Every 1 hour (Hourly)</option>
+                  <option value={2}>Every 2 hours</option>
+                  <option value={3}>Every 3 hours</option>
+                  <option value={4}>Every 4 hours</option>
+                  <option value={6}>Every 6 hours</option>
+                  <option value={8}>Every 8 hours</option>
+                  <option value={12}>Every 12 hours</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[13px] font-semibold">Start at</label>
+                <input
+                  type="time"
+                  value={intervalStart}
+                  onChange={(e) => setIntervalStart(e.target.value)}
+                  className="mt-1 rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[13px] font-semibold">Max posts/day</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={postsPerDay}
+                  onChange={(e) => setPostsPerDay(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                  className="mt-1 w-24 rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
+                />
+              </div>
+              <Button
+                size="sm"
+                busy={busyAction === 'schedPreview'}
+                onClick={async () => {
+                  setBusyAction('schedPreview');
+                  try {
+                    const res = await api.previewPictureSchedule(id, {
+                      mode: 'interval',
+                      postsPerDay,
+                      intervalHours,
+                      startTime: intervalStart,
+                    });
+                    setTimesDraft(res.times);
+                  } catch (err) {
+                    toast.failure(err);
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
+              >
+                Apply interval
+              </Button>
+            </div>
+          )}
+
+          {schedMode === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-paper p-3">
+              <input
+                type="time"
+                value={newTime}
+                onChange={(e) => setNewTime(e.target.value)}
+                className="rounded-[10px] border border-line bg-sheet px-3 py-1.5 text-[14px]"
+              />
+              <Button
+                size="sm"
+                icon={<Plus className="size-3.5" />}
+                onClick={() => {
+                  if (!timesDraft.includes(newTime)) {
+                    setTimesDraft((prev) => [...prev, newTime].sort());
+                  }
+                }}
+              >
+                Add time
+              </Button>
+            </div>
+          )}
+
+          <div>
+            <p className="mb-2 text-[13px] font-semibold text-ink-soft">
+              Scheduled slots ({timesDraft.length} {timesDraft.length === 1 ? 'post' : 'posts'}/day) — click Save schedule to apply
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {timesDraft.map((t) => (
+                <span key={t} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper px-3 py-1 text-[13px] font-medium">
+                  {t}
+                  {timesDraft.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setTimesDraft((prev) => prev.filter((x) => x !== t))}
+                      className="text-ink-soft hover:text-apple-deep"
+                      aria-label={`Remove ${t}`}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
           </div>
+
+          <Button
+            size="sm"
+            variant="primary"
+            busy={busyAction === 'schedTimes'}
+            onClick={() =>
+              void savePatch({ schedule_times: timesDraft, schedule_enabled: channel.schedule_enabled }, 'Schedule saved.', 'schedTimes')
+            }
+          >
+            Save schedule
+          </Button>
         </div>
       </Section>
 

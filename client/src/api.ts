@@ -203,6 +203,10 @@ export const api = {
   }) => request<PictureChannelView>('/api/picture-channels', { method: 'POST', json: body }),
   patchPictureChannel: (id: number, patch: Partial<PictureChannelView>) =>
     request<PictureChannelView>(`/api/picture-channels/${id}`, { method: 'PATCH', json: patch }),
+  previewPictureSchedule: (
+    id: number,
+    body: { mode: 'random' | 'interval'; postsPerDay: number; intervalHours?: number; startTime?: string }
+  ) => request<{ times: string[] }>(`/api/picture-channels/${id}/schedule-preview`, { method: 'POST', json: body }),
   deletePictureChannel: (id: number) =>
     request<{ success: true }>(`/api/picture-channels/${id}`, { method: 'DELETE' }),
   startPictureRun: (id: number, body: { noPost?: boolean } = {}) =>

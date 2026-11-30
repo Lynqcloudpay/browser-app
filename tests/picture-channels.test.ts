@@ -7,6 +7,8 @@ import { AddressInfo } from 'net';
 import { createApp } from '../server/index';
 import db from '../server/db/database';
 import { PICTURES_DIR } from '../server/paths';
+import { generatePictureScheduleTimes } from '../server/engine/pictureChannels';
+import { normalizeTimes } from '../server/engine/dailySchedule';
 import { parsePictureChatGptReply, pickRandomItem, shutdownAllPictureAgents } from '../server/engine/pictureAutomation';
 
 async function runTests(): Promise<void> {
@@ -97,7 +99,26 @@ async function runTests(): Promise<void> {
     assert.strictEqual(pickRandomItem(['a', 'b', 'c'], () => 0.5), 'b');
     assert.strictEqual(pickRandomItem(['a', 'b', 'c'], () => 0), 'a');
     assert.strictEqual(pickRandomItem(['a', 'b', 'c'], () => 0.999), 'c');
-    console.log('ok pickRandomItem');
+    // 2b. Schedule time generation (random hours & hourly/interval)
+    const rand24 = generatePictureScheduleTimes({ mode: 'random', postsPerDay: 24 });
+    assert.strictEqual(rand24.length, 24, '24 random posts/day');
+    assert.deepStrictEqual(normalizeTimes(rand24), rand24, 'all 24 random slots are >=30 min apart & sorted');
+
+    const rand5 = generatePictureScheduleTimes({ mode: 'random', postsPerDay: 5 });
+    assert.strictEqual(rand5.length, 5, '5 random posts/day');
+    assert.deepStrictEqual(normalizeTimes(rand5), rand5);
+
+    const hourly24 = generatePictureScheduleTimes({ mode: 'interval', postsPerDay: 24, intervalHours: 1, startTime: '00:00' });
+    assert.strictEqual(hourly24.length, 24);
+    assert.strictEqual(hourly24[0], '00:00');
+    assert.strictEqual(hourly24[23], '23:00');
+
+    const every2 = generatePictureScheduleTimes({ mode: 'interval', postsPerDay: 5, intervalHours: 2, startTime: '08:00' });
+    assert.deepStrictEqual(every2, ['08:00', '10:00', '12:00', '14:00', '16:00']);
+
+    const every3 = generatePictureScheduleTimes({ mode: 'interval', postsPerDay: 10, intervalHours: 3, startTime: '09:00' });
+    assert.deepStrictEqual(every3, ['09:00', '12:00', '15:00', '18:00', '21:00']);
+    console.log('ok generatePictureScheduleTimes (random 24/day, hourly, every 2h/3h)');
   }
 
   // 3. Express API CRUD, /media/pictures, and /media/picture_channels guard (never touches Video Channels or launches browser)
@@ -142,6 +163,15 @@ async function runTests(): Promise<void> {
     assert.strictEqual(created.cta_footer, 'DM to book this model for your music video');
 
     // Patch settings & schedule (KINDRED_NO_LAUNCHD=1 prevents launchctl calls)
+    const previewRes = await fetch(`${base}/api/picture-channels/${created.id}/schedule-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'random', postsPerDay: 24 }),
+    });
+    assert.strictEqual(previewRes.status, 200);
+    const previewBody: any = await previewRes.json();
+    assert.strictEqual(previewBody.times.length, 24);
+
     const patchedRes = await fetch(`${base}/api/picture-channels/${created.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

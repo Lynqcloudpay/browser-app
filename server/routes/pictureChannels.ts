@@ -4,6 +4,7 @@ import { route } from './helpers';
 import {
   createPictureChannel,
   deletePictureChannel,
+  generatePictureScheduleTimes,
   getPictureChannel,
   listPictureChannels,
   PICTURE_ACCOUNT_KEYS,
@@ -93,6 +94,21 @@ pictureChannelsRouter.patch(
       await syncPictureChannelLaunchAgent(id, updated.schedule_enabled, updated.schedule_times);
     }
     res.json(picChannelView(updated));
+  })
+);
+
+pictureChannelsRouter.post(
+  '/picture-channels/:id/schedule-preview',
+  route((req, res) => {
+    existingPicChannel(req);
+    const mode = req.body?.mode === 'interval' ? 'interval' : 'random';
+    const times = generatePictureScheduleTimes({
+      mode,
+      postsPerDay: Number(req.body?.postsPerDay ?? 1),
+      intervalHours: req.body?.intervalHours !== undefined ? Number(req.body.intervalHours) : undefined,
+      startTime: typeof req.body?.startTime === 'string' ? req.body.startTime : undefined,
+    });
+    res.json({ times });
   })
 );
 
