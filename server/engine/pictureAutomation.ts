@@ -17,7 +17,8 @@ import {
 import { dismissPopups, installPopupGuards } from './popups';
 import { withGrokSlot } from './grokSemaphore';
 import { findWithJev } from './jevAssist';
-import { isImageBuffer, setInstagramCropOriginal } from './jevBrowserAutomation';
+import db from '../db/database';
+import { isImageBuffer, pickInstagramReelLink, setInstagramCropOriginal } from './jevBrowserAutomation';
 import { FRAMES_DIR } from '../paths';
 
 export interface ParsedPictureReply {
@@ -57,6 +58,10 @@ export function parsePictureChatGptReply(
   const text = (raw || '').replace(/\r\n/g, '\n').trim();
   const safeChannel = channelName.trim() || 'AI Model';
 
+  // Clean any leaked conversation chrome before parsing
+  const sanitized = text.replace(/^.*?\bChatGPT said:\s*/s, '').trim();
+  const sourceText = sanitized.length >= 25 ? sanitized : text;
+
   const cleanHeading = (s: string) =>
     s
       .replace(/^#+\s*/, '')
@@ -67,7 +72,7 @@ export function parsePictureChatGptReply(
 
   // Extract labeled field value if ChatGPT outputs sections like "Name: ...", "Caption: ...", "Prompt: ..."
   const matchSection = (labelRe: RegExp): string => {
-    const lines = text.split('\n');
+    const lines = sourceText.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(labelRe);
       if (!m) continue;
@@ -88,7 +93,7 @@ export function parsePictureChatGptReply(
 
   // 1. Prompt: prefer code block preceded by "Grok prompt" / "Image prompt", else longest code block, else labeled/prose
   let prompt = '';
-  const codeMatches = [...text.matchAll(/```(?:[a-zA-Z0-9_-]*\n)?([\s\S]*?)```/g)]
+  const codeMatches = [...sourceText.matchAll(/```(?:[a-zA-Z0-9_-]*\n)?([\s\S]*?)```/g)]
     .map((m) => ({
       body: (m[1] || '').trim(),
       index: m.index ?? 0,
@@ -98,7 +103,7 @@ export function parsePictureChatGptReply(
   if (codeMatches.length > 0) {
     const promptHeadingRe = /^(?:#+\s*)?(?:\*{0,2})(?:grok\s*(?:image\s*)?prompt|image\s*prompt)(?:\*{0,2})\s*[:\-]?$/i;
     const grokMatchIdx = codeMatches.findIndex((b) => {
-      const before = text.slice(Math.max(0, b.index - 120), b.index).trimEnd();
+      const before = sourceText.slice(Math.max(0, b.index - 120), b.index).trimEnd();
       const lastLine = (before.split('\n').pop() || '').trim();
       return promptHeadingRe.test(lastLine);
     });
@@ -118,8 +123,11 @@ export function parsePictureChatGptReply(
     if (labeled.length >= 25) prompt = labeled;
   }
   if (!prompt) {
-    // Strip hashtags-only trailing line / label prefixes
-    prompt = text
+    // Strip hashtags-only trailing line / label prefixes / any "You said:" lines
+    prompt = sourceText
+      .split('\n')
+      .filter((l) => !/^\s*(?:you said:|chatgpt said:|plain\s*text|copy(?:\s*code)?|work with chatgpt)\s*$/i.test(l))
+      .join('\n')
       .replace(/```[a-zA-Z0-9_-]*\n?/g, '')
       .replace(/```/g, '')
       .trim();
@@ -137,7 +145,7 @@ export function parsePictureChatGptReply(
   }
   if (!title) {
     // Look outside code blocks for a short title / heading or non-hashtag line before hashtags
-    const withoutCode = text.replace(/```[\s\S]*?```/g, '\n').trim();
+    const withoutCode = sourceText.replace(/```[\s\S]*?```/g, '\n').trim();
     const candidateLine = withoutCode
       .split('\n')
       .map((l) => l.trim())
@@ -146,7 +154,7 @@ export function parsePictureChatGptReply(
           l.length >= 3 &&
           l.length <= 90 &&
           !l.startsWith('#') &&
-          !/^(?:grok(?:\s*image)?\s*prompt|prompt|image\s*prompt|caption|instagram\s*caption|hashtags?|plain\s*text|you\s*said:?|chatgpt\s*said:?)$/i.test(l)
+          !/^(?:grok(?:\s*image)?\s*prompt|prompt|image\s*prompt|instagram\s*post\s*caption|post\s*caption|caption|instagram\s*caption|hashtags?|plain\s*text|you\s*said:?|chatgpt\s*said:?)$/i.test(l)
       );
     if (candidateLine) title = cleanHeading(candidateLine);
   }
@@ -166,7 +174,7 @@ export function parsePictureChatGptReply(
 
   // 3. Caption & Hashtags
   let caption = matchSection(/^\s*(?:\*{0,2})(?:instagram\s*caption|caption)(?:\*{0,2})\s*[:\-]\s*(.*)$/i);
-  const hashtagLines = text
+  const hashtagLines = sourceText
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.includes('#') && !/^#+\s/.test(l));
@@ -660,7 +668,8 @@ export class PictureBrowserAgent {
     const beforeSnapshot = await page.evaluate(() => {
       const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
       const mainEl = (document.querySelector('main') as HTMLElement | null) || document.body;
-      const blocksBefore = Array.from(document.querySelectorAll('pre, [data-testid="chatgpt-writing-block"]'))
+      const blocksBefore = Array.from(document.querySelectorAll('pre, code, [data-testid="chatgpt-writing-block"]'))
+        .filter((el) => !(el.tagName === 'CODE' && el.closest('pre')))
         .map((el) => norm((el as HTMLElement).innerText || ''))
         .filter(Boolean);
       return {
@@ -772,8 +781,10 @@ export class PictureBrowserAgent {
           return true;
         };
 
-        // 1. Collect brand-new code blocks (<pre>) and writing cards in page order
-        const blockNodes = Array.from(document.querySelectorAll('pre, [data-testid="chatgpt-writing-block"]'));
+        // 1. Collect brand-new code blocks (<pre>/<code>) and writing cards in page order
+        const blockNodes = Array.from(document.querySelectorAll('pre, code, [data-testid="chatgpt-writing-block"]')).filter(
+          (el) => !(el.tagName === 'CODE' && el.closest('pre'))
+        );
         const newBlocks: string[] = [];
         for (const el of blockNodes) {
           const rawEl = (el as HTMLElement).innerText || '';
@@ -784,47 +795,47 @@ export class PictureBrowserAgent {
           // Preserve a preceding label like "Grok prompt" if one sits right above the code block
           let label = '';
           let cur: HTMLElement | null = el as HTMLElement;
-          for (let depth = 0; depth < 3 && cur && !label; depth++) {
+          for (let depth = 0; depth < 4 && cur && !label; depth++) {
             const prevSib = cur.previousElementSibling as HTMLElement | null;
             const sibText = (prevSib?.innerText || '').trim();
-            if (sibText && sibText.length <= 60 && /grok|prompt|caption|title/i.test(sibText)) {
+            if (sibText && sibText.length <= 60 && !/you said|chatgpt/i.test(sibText) && /grok|prompt|caption|title/i.test(sibText)) {
               label = sibText;
               break;
             }
             cur = cur.parentElement;
           }
-          const fenced = el.tagName === 'PRE' ? `\`\`\`\n${body}\n\`\`\`` : body;
+          const fenced = el.tagName === 'PRE' || el.tagName === 'CODE' ? `\`\`\`\n${body}\n\`\`\`` : body;
           newBlocks.push(label ? `${label}\n${fenced}` : fenced);
         }
 
-        // 2. Also capture prose/caption after the last "You said:" marker (ChatGPT now renders without <article>)
+        // 2. Only read prose strictly AFTER the last "ChatGPT said:" marker (never user messages or chat title)
         const mainText = ((document.querySelector('main') as HTMLElement | null)?.innerText || document.body.innerText || '').trim();
-        let tailAfterPrompt = '';
-        const markers = [...mainText.matchAll(/You said:/g)];
-        if (markers.length > 0 && markers.length >= prev.sentCount) {
-          const lastIdx = markers[markers.length - 1].index ?? 0;
-          tailAfterPrompt = mainText
+        let assistantReplyText = '';
+        const chatGptMarkers = [...mainText.matchAll(/ChatGPT said:/gi)];
+        if (chatGptMarkers.length > 0) {
+          const lastIdx = chatGptMarkers[chatGptMarkers.length - 1].index ?? 0;
+          assistantReplyText = mainText
             .slice(lastIdx)
-            .replace(/^You said:\s*(?:\nnext\b)?/i, '')
-            .replace(/\bChatGPT said:\s*/gi, '')
+            .replace(/^ChatGPT said:\s*/i, '')
+            .replace(/\n\s*You said:[\s\S]*$/i, '')
             .trim();
-        } else if (norm(mainText).length > prev.pageTextBefore.length + 40) {
-          // Virtualized or no "You said:" label: take prose from the bottom if it isn't old page text
-          const chunk = mainText.slice(-4000).trim();
-          if (isNewText(chunk)) tailAfterPrompt = chunk;
         }
 
-        if (newBlocks.length > 0 && tailAfterPrompt) {
-          // Include fenced new blocks + any extra non-code lines (e.g. hashtags/title) from the new turn
-          const extraLines = tailAfterPrompt
+        if (newBlocks.length > 0 && assistantReplyText) {
+          const extraLines = assistantReplyText
             .split('\n')
             .map((l) => l.trim())
-            .filter((l) => l && !newBlocks.some((b) => b.includes(l)))
+            .filter(
+              (l) =>
+                l &&
+                !/^(?:plain\s*text|copy(?:\s*code)?|you\s*said:?|work\s*with\s*chatgpt)$/i.test(l) &&
+                !newBlocks.some((b) => b.includes(l))
+            )
             .join('\n');
           return { text: [newBlocks.join('\n\n'), extraLines].filter(Boolean).join('\n\n') };
         }
         if (newBlocks.length > 0) return { text: newBlocks.join('\n\n') };
-        if (tailAfterPrompt && isNewText(tailAfterPrompt)) return { text: tailAfterPrompt };
+        if (assistantReplyText && isNewText(assistantReplyText)) return { text: assistantReplyText };
         return { text: '' };
       }, beforeSnapshot);
 
@@ -914,13 +925,9 @@ export class PictureBrowserAgent {
         }
       }
 
-      // Snapshot already-visible /generated/ images so we never confuse old gallery thumbnails with the new batch
+      // Snapshot all visible images before submitting so we only pick from newly generated pictures
       const oldSrcs = await page
-        .evaluate(() =>
-          Array.from(document.querySelectorAll('img'))
-            .map((i) => (i as HTMLImageElement).src)
-            .filter((s) => /\/generated\//.test(s))
-        )
+        .evaluate(() => Array.from(document.querySelectorAll('img')).map((i) => (i as HTMLImageElement).src).filter(Boolean))
         .catch(() => [] as string[]);
 
       await textbox.click();
@@ -969,10 +976,8 @@ export class PictureBrowserAgent {
       // Wait for at least one finished full-size generated image, then wait briefly so sibling results settle
       const deadline = Date.now() + 3 * 60 * 1000;
       let candidates: string[] = [];
-      while (Date.now() < deadline) {
-        this.throwIfCancelled();
-        await page.waitForTimeout(2000);
-        const st = await page
+      const pollGrokImages = () =>
+        page
           .evaluate((old) => {
             const text = document.body.innerText || '';
             const err = text.match(/limit reached|usage limit|content moderated|couldn['’]t generate|failed to generate|something went wrong/i);
@@ -980,28 +985,31 @@ export class PictureBrowserAgent {
               (e) => e.childElementCount === 0 && /^\s*\d{1,2}\s*%\s*$/.test((e as HTMLElement).innerText || '')
             );
             const srcs = Array.from(document.querySelectorAll('img'))
+              .filter((el) => !el.closest('nav, aside, header'))
               .map((el) => el as HTMLImageElement)
-              .filter((i) => /\/generated\//.test(i.src) && !old.includes(i.src) && i.complete && i.naturalWidth >= 500)
+              .filter((i) => {
+                if (!i.src || old.includes(i.src)) return false;
+                if (!/^(?:https?:|data:image\/|blob:)/i.test(i.src)) return false;
+                if (!i.complete || i.naturalWidth < 300 || i.naturalHeight < 300) return false;
+                const r = i.getBoundingClientRect();
+                return r.width >= 150 && r.height >= 150;
+              })
               .map((i) => i.src);
             return { err: err ? err[0] : null, pct, srcs: Array.from(new Set(srcs)) };
           }, oldSrcs)
           .catch(() => null);
 
+      while (Date.now() < deadline) {
+        this.throwIfCancelled();
+        await page.waitForTimeout(2000);
+        const st = await pollGrokImages();
         if (!st) continue;
         if (st.err && st.srcs.length === 0) await fail(`Grok reported: "${st.err}"`);
         if (st.srcs.length > 0 && !st.pct) {
           // Give Grok 3s for any other pictures in the batch to finish loading, then re-read and pick one at random.
           await page.waitForTimeout(3000);
-          const finalSrcs = await page
-            .evaluate((old) => {
-              const srcs = Array.from(document.querySelectorAll('img'))
-                .map((el) => el as HTMLImageElement)
-                .filter((i) => /\/generated\//.test(i.src) && !old.includes(i.src) && i.complete && i.naturalWidth >= 500)
-                .map((i) => i.src);
-              return Array.from(new Set(srcs));
-            }, oldSrcs)
-            .catch(() => st.srcs);
-          candidates = finalSrcs.length > 0 ? finalSrcs : st.srcs;
+          const finalSt = await pollGrokImages();
+          candidates = finalSt && finalSt.srcs.length > 0 ? finalSt.srcs : st.srcs;
           break;
         }
       }
@@ -1010,8 +1018,28 @@ export class PictureBrowserAgent {
       const chosenUrl = pickRandomItem(candidates)!;
       console.log(`[PictureChannel-${this.channelId}] Grok generated ${candidates.length} picture(s); randomly picked 1.`);
 
-      const resp = await page.request.get(chosenUrl).catch(() => null);
-      const buf = resp && resp.ok() ? await resp.body().catch(() => null) : null;
+      let buf: Buffer | null = null;
+      if (/^data:image\/[^;]+;base64,/i.test(chosenUrl)) {
+        buf = Buffer.from(chosenUrl.split(',')[1] || '', 'base64');
+      } else {
+        const resp = await page.request.get(chosenUrl).catch(() => null);
+        if (resp && resp.ok()) {
+          buf = await resp.body().catch(() => null);
+        }
+        // Blob or credential-gated CDN URLs: fetch directly inside the browser page
+        if (!buf || !isImageBuffer(buf)) {
+          const b64 = await page
+            .evaluate(async (url) => {
+              const r = await fetch(url);
+              const arr = new Uint8Array(await r.arrayBuffer());
+              let bin = '';
+              for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+              return btoa(bin);
+            }, chosenUrl)
+            .catch(() => '');
+          if (b64) buf = Buffer.from(b64, 'base64');
+        }
+      }
       if (!buf || !isImageBuffer(buf)) await fail('Grok finished the picture, but downloading it failed.');
 
       const ext = imageExtForBuffer(buf);
@@ -1176,10 +1204,20 @@ export class PictureBrowserAgent {
       if (await closeBtn.isVisible().catch(() => false)) await closeBtn.click().catch(() => {});
       else await page.keyboard.press('Escape').catch(() => {});
 
+      const finalUrl =
+        shareUrl ||
+        (confirmed
+          ? await this.instagramPostLink(page).catch((e: any) => {
+              console.warn('[PictureChannel] Could not read the new Instagram post link:', e?.message || e);
+              return undefined;
+            })
+          : undefined) ||
+        undefined;
+
       if (confirmed) {
-        return { success: true, verified: true, shareUrl, message: 'Picture posted to Instagram.' };
+        return { success: true, verified: true, shareUrl: finalUrl, message: 'Picture posted to Instagram.' };
       }
-      return { success: true, verified: false, shareUrl, message: 'Instagram Share was clicked; confirmation pending.' };
+      return { success: true, verified: false, shareUrl: finalUrl, message: 'Instagram Share was clicked; confirmation pending.' };
     } catch (err: any) {
       await snap('error');
       if (postClicked) return { success: true, verified: false, message: `Share clicked, then: ${err?.message || err}` };
@@ -1187,6 +1225,41 @@ export class PictureBrowserAgent {
     } finally {
       page.off('filechooser', onChooser);
     }
+  }
+
+  private async instagramPostLink(page: Page): Promise<string | null> {
+    const profileHref = await page
+      .getByRole('link', { name: /^\s*Profile\s*$/i })
+      .or(page.locator('a:has(img[alt$="profile picture" i])'))
+      .first()
+      .getAttribute('href', { timeout: 5000 })
+      .catch(() => null);
+    const user = (profileHref || '').match(/^(?:https:\/\/www\.instagram\.com)?\/([A-Za-z0-9._]+)\/?$/)?.[1];
+    if (!user) return null;
+    const known = (
+      db
+        .prepare('SELECT instagram_share_url AS u FROM picture_jobs WHERE channel_id = ? AND instagram_share_url IS NOT NULL')
+        .all(this.channelId) as Array<{ u: string }>
+    ).map((r) => r.u);
+
+    await page.goto(`https://www.instagram.com/${user}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    const start = Date.now();
+    while (Date.now() - start < 45_000) {
+      await page.waitForTimeout(4000);
+      const items = await page
+        .locator('a[href*="/p/"], a[href*="/reel/"]')
+        .evaluateAll((els) =>
+          els.map((a) => ({
+            href: (a as HTMLAnchorElement).href,
+            pinned: !!a.querySelector('svg[aria-label*="pinned" i], [aria-label*="pinned" i]'),
+          }))
+        )
+        .catch(() => [] as Array<{ href: string; pinned: boolean }>);
+      const link = pickInstagramReelLink(items, known);
+      if (link) return link;
+      await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    }
+    return null;
   }
 
   public async runFullPipeline(opts: {

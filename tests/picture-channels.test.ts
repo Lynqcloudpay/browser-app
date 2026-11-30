@@ -53,6 +53,40 @@ async function runTests(): Promise<void> {
     assert.strictEqual(parsed3.title, 'Midnight Subway Editorial — Iman');
     assert(parsed3.caption.includes('Meet Iman'), 'uses first block for Instagram caption');
     assert(parsed3.caption.includes('DM to book'), 'appends CTA footer');
+
+    // Strips leaked conversation header ("You said: ... ChatGPT said:") if passed in
+    const leakedReply = [
+      'Instagram Prompt Generation',
+      'You said: Make sure the easy copy works',
+      'ChatGPT said:',
+      '```',
+      'Zuri on the Salt Flats\n#AIModel #Editorial',
+      '```',
+      'Grok prompt',
+      '```',
+      'Create a photorealistic fashion portrait of Zuri wearing a copper satin dress on reflective salt flats at sunset.',
+      '```',
+    ].join('\n');
+    const parsed4 = parsePictureChatGptReply(leakedReply, 'DM to book', 'AI Models');
+    assert(!parsed4.prompt.includes('You said:'), 'prompt never contains user prompt chrome');
+    assert(parsed4.prompt.startsWith('Create a photorealistic fashion portrait of Zuri'));
+    assert.strictEqual(parsed4.title, 'Zuri on the Salt Flats');
+
+    // Skips generic "Instagram post caption" heading and picks the actual model line/caption
+    const captionHeadingReply = [
+      'Instagram post caption',
+      '```',
+      'Isabel by the Cove — Coastal Gold\n\nIsabel took the long way down to the water.\n#AIModel #CoastalEditorial',
+      '```',
+      'Grok prompt',
+      '```',
+      'Editorial sunny coastal portrait of Isabel on sunlit cliffside rocks wearing a lemon yellow bikini.',
+      '```',
+    ].join('\n');
+    const parsed5 = parsePictureChatGptReply(captionHeadingReply, '', 'AI MODELS');
+    assert.strictEqual(parsed5.title, 'Isabel by the Cove — Coastal Gold');
+    assert(parsed5.caption.includes('Isabel took the long way down to the water'));
+    assert(parsed5.prompt.includes('sunny coastal portrait of Isabel'));
     console.log('ok parsePictureChatGptReply (code blocks, labeled sections, two-block Grok prompt, CTA footer)');
   }
 

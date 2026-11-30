@@ -165,7 +165,7 @@ export function PicturesPage({ channel }: { channel: number | null }) {
                         className="inline-flex items-center gap-1 rounded-[10px] border border-line px-3 py-1.5 text-[13px] font-semibold hover:bg-paper"
                       >
                         <ExternalLink className="size-3.5" />
-                        Instagram
+                        View on Instagram
                       </a>
                     )}
                     <Button
@@ -198,7 +198,20 @@ export function PicturesPage({ channel }: { channel: number | null }) {
           >
             <div className="flex items-start justify-between gap-4">
               <h2 className="text-[20px] font-bold">{selected.title}</h2>
-              <Button size="sm" onClick={() => setSelected(null)}>Close</Button>
+              <div className="flex items-center gap-2">
+                {selected.instagram_share_url && (
+                  <a
+                    href={selected.instagram_share_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-line px-3 py-1.5 text-[13px] font-semibold hover:bg-paper"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    View on Instagram
+                  </a>
+                )}
+                <Button size="sm" onClick={() => setSelected(null)}>Close</Button>
+              </div>
             </div>
             <img
               src={selected.image_url}
