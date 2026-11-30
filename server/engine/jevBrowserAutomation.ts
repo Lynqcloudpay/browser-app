@@ -498,16 +498,40 @@ export class ChannelBrowserAgent {
         { timeout: 25000 }
       ).catch(() => null);
 
-      // Wait until existing messages/code blocks render and loading spinners disappear
-      const loadStart = Date.now();
-      while (Date.now() - loadStart < 20000) {
-        const ready = await page.evaluate(() => {
-          const hasBlocks = document.querySelectorAll('pre, code, article, [data-message-author-role]').length > 0;
-          const hasSpinner = !!document.querySelector('main svg.animate-spin, main [class*="spinner" i]');
-          return hasBlocks && !hasSpinner;
-        }).catch(() => false);
-        if (ready) break;
-        await page.waitForTimeout(500);
+      // Wait until the earlier messages render. ChatGPT's layout has no message containers any more, so "rendered" is a
+      // code block, a writing card, or the hidden "You said:" label in front of each of the owner's messages.
+      const loaded = async (waitMs: number) => {
+        const start = Date.now();
+        while (Date.now() - start < waitMs) {
+          const ready = await page.evaluate(() => {
+            const main = (document.querySelector('main') as HTMLElement | null) || document.body;
+            const hasMessages =
+              !!main.querySelector('pre, [data-testid="chatgpt-writing-block"], article, [data-message-author-role]') ||
+              /you said:/i.test(main.innerText || '');
+            const hasSpinner = !!document.querySelector('main svg.animate-spin, main [class*="spinner" i]');
+            return hasMessages && !hasSpinner;
+          }).catch(() => false);
+          if (ready) return true;
+          await page.waitForTimeout(500);
+        }
+        return false;
+      };
+      let ok = await loaded(25000);
+      if (!ok && page.url().includes('/c/')) {
+        // ChatGPT sometimes leaves a chat on grey loading lines forever (seen on Mr. Marshmallow's chat). A reload
+        // usually brings it back; "next" is never typed into a chat whose earlier messages did not load, or the old
+        // reply would later look like a new one.
+        console.warn(`[ChannelBrowserAgent-${this.channelId}] ChatGPT chat still shows loading lines after 25 s; reloading once.`);
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        ok = await loaded(35000);
+      }
+      if (!ok && page.url().includes('/c/')) {
+        await page.screenshot({ path: localScreenshotPath }).catch(() => {});
+        throw new Error(
+          'ChatGPT did not load the channel\'s chat (it kept showing grey loading lines, even after a reload). ' +
+          'Open the chat in the channel\'s browser window: if it will not load there either, it may be too long for ChatGPT; ' +
+          'start a new chat with the same instructions and link it on the channel page.'
+        );
       }
       await page.waitForTimeout(1000);
     };
@@ -532,7 +556,7 @@ export class ChannelBrowserAgent {
 
         console.warn(`[ChannelBrowserAgent-${this.channelId}] Configured conversation URL returned error or redirected (${page.url()}). Checking alternatives...`);
       } catch (err: any) {
-        if (err.message.includes('ChatGPT requires login')) throw err;
+        if (err.message.includes('ChatGPT requires login') || err.message.includes('did not load the channel')) throw err;
         console.warn(`[ChannelBrowserAgent-${this.channelId}] Error loading configured URL:`, err.message);
       }
     }
