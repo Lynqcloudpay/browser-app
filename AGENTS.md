@@ -108,7 +108,7 @@ scripts/               setup.mjs, bootstrap.sh, dailyRun.ts (launchd entry), you
   default, stored in `channels.smart_json`): only on "Refresh now" (never automatically after a post: the owner asked for manual refresh), `collectInsights` reads views
   from TikTok Studio → Posts and YouTube Studio → Shorts (`video_stats`), TikTok Studio → Inspiration topics, and a
   ChatGPT **temporary** chat research answer (`TRENDLIST`/`ENDLIST`; the page text loses the bullets, so lines are
-  "Name: why"); Jev rates each trend kid-safe (>= 0.7) and a fit (>= 0.75) (`trends`). Smart prompts send "next." plus ONE usable
+  "Name: why"); Jev rates each trend kid-safe (>= 0.7) and a fit (>= 0.75) (`trends`). **The channel chat only ever receives "next"** (`CHANNEL_CHAT_MESSAGE`; owner: any other words change its prompts), so smart prompts and the repeated-idea retry no longer add text and no trend is sent; the trend code below is kept but unused by runs. (Old behaviour: smart prompts sent "next." plus ONE usable
   trend per run, chosen like a marketing manager (`pickTrendForRun`): untried trends are tested (every run until a
   winner exists, then 35%), otherwise Jev's manager Choice (with each trend's real average views) picks, and a winner
   (avg views >= max(20, 2x the channel median), `jobs.trend` + `video_stats`) may repeat, even back to back. A

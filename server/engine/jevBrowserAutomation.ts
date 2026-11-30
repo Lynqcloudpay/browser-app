@@ -35,7 +35,6 @@ import {
   HOOK_RETRY_BELOW,
   isUsable,
   judgeTrends,
-  nextMessageForRun,
   parseTikTokStudioPosts,
   parseTikTokTopics,
   parseTrendDetails,
@@ -54,7 +53,6 @@ import {
   recentTitles,
   winnerTitles,
   repeatsEarlierIdea,
-  retryMessage,
   type TrendItem,
 } from './insights';
 
@@ -1261,7 +1259,7 @@ export class ChannelBrowserAgent {
    */
   public async generatePromptViaChatGPT(
     headless = false,
-    message = 'next'
+    _message = CHANNEL_CHAT_MESSAGE // ignored: the channel chat only ever gets "next"
   ): Promise<{ scriptPackage: ScriptPackage; screenshotPath?: string }> {
     const context = await this.launchContext(headless);
 
@@ -1307,7 +1305,7 @@ export class ChannelBrowserAgent {
 
       // ALWAYS submit "next" to generate a brand new video prompt!
       console.log('[ChannelBrowserAgent] Submitting "next" command strictly to bottom ChatGPT chat input...');
-      await this.submitChatGptPrompt(page, message);
+      await this.submitChatGptPrompt(page, CHANNEL_CHAT_MESSAGE); // never anything else in the channel chat
       const sentAt = Date.now();
 
       // Wait for ChatGPT to begin and finish writing the brand new reply
@@ -5142,8 +5140,11 @@ export class ChannelBrowserAgent {
     this.grokPrepAbandoned = false;
     const grokReady = this.prepareGrok(prepDuration, prepResolution);
     // A retry sends "next" again, which only asks ChatGPT for another prompt: nothing is spent or posted.
-    const { message, trend: runTrend } = await nextMessageForRun(this.channelId, prepDuration);
-    if (message !== 'next') console.log(`[ChannelBrowserAgent-${this.channelId}] Smart prompt message: ${message}`);
+    // The channel's ChatGPT chat only ever receives "next": the owner's chat instructions define the prompts, and any
+    // other words (trend notes, "that idea repeats…") changed how ChatGPT wrote every prompt after them. So no smart
+    // trend message is sent and no trend is recorded for the video.
+    const message = 'next';
+    const runTrend: string | null = null;
     let chatGptResult = await this.retryStep('Writing the prompt in ChatGPT', say, async (n) => {
       if (n > 1) say('Writing a new prompt in ChatGPT (second try)…');
       return this.generatePromptViaChatGPT(false, message);
@@ -5164,7 +5165,7 @@ export class ChannelBrowserAgent {
         );
       }
       say('That idea repeats an earlier video. Asking ChatGPT for a different one…');
-      chatGptResult = await this.generatePromptViaChatGPT(false, retryMessage(chatGptResult.scriptPackage.concept_title, copied));
+      chatGptResult = await this.generatePromptViaChatGPT(false, 'next');
       this.throwIfCancelled();
     }
 
@@ -5646,6 +5647,9 @@ export function youTubeCloseButton(page: Page) {
     .filter({ visible: true })
     .first();
 }
+
+/** The only message the app ever types into a channel's own ChatGPT chat (other words change its prompts). */
+export const CHANNEL_CHAT_MESSAGE = 'next';
 
 export function normalizePromptText(text: string): string {
   return (text || '').toLowerCase().replace(/\s+/g, ' ').trim();

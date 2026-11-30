@@ -207,9 +207,9 @@ export function SmartSection({ channel }: { channel: ChannelView }) {
 
           <FeatureSwitch
             label="Smarter prompts"
-            help="Each video follows one trend that Jev picks like a marketing manager: new trends get tested, and the ones that get views are repeated."
-            checked={s.smartPrompts}
-            disabled={saving}
+            help='Not used: the channel&apos;s ChatGPT chat only ever receives "next" (any other words change its prompts), so trends are not sent to it.'
+            checked={false}
+            disabled
             onChange={(v) => void save({ smartPrompts: v })}
           />
 
