@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import db from '../db/database';
 import { normalizeTimes, removeChannelLaunchAgent } from './dailySchedule';
-import { publishChannels } from './sharedSchedule';
+import { forgetChannel, publishChannels } from './sharedSchedule';
 import { STORAGE_ROOT, LOGS_DIR, CHANNEL_SEEDS_DIR, REPO_ROOT } from '../paths';
 
 export type TikTokAudio = 'original' | 'my_song' | 'tiktok_sound';
@@ -650,6 +650,12 @@ export function deleteChannel(id: number): void {
     }
   }
   exportChannelsToSeeds();
+  // Its launch times stay in the shared registry otherwise, and a deleted channel kept blocking other channels' times.
+  try {
+    forgetChannel(channel.name);
+  } catch (e: any) {
+    console.warn(`[channels] Could not remove "${channel.name}" from the shared schedule:`, e?.message);
+  }
 
   // Move the channel's folder (browser profile, cookies, reference image) aside instead of destroying it.
   const src = path.join(getChannelsRoot(), String(id));

@@ -87,6 +87,16 @@ export function publishChannels(channels: Array<{ name: string; enabled: boolean
   });
 }
 
+/** A deleted channel's times must stop blocking the other channels' schedules: drop its entry. */
+export function forgetChannel(name: string): void {
+  withPlanLock(() => {
+    const all = readShared();
+    if (!(name in all)) return;
+    delete all[name];
+    writeShared(all);
+  });
+}
+
 export interface LocalPlan {
   name: string;
   enabled: boolean;
