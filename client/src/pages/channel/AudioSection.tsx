@@ -261,11 +261,11 @@ export function AudioSection({
               <>
                 <SavedText
                   id="tiktok-sound"
-                  label="TikTok sound link"
-                  placeholder="https://www.tiktok.com/music/Chicken-Banana-7465696476092042006"
+                  label="TikTok sound name"
+                  placeholder="Chicken Banana - Crazy Music Channel"
                   hint={
-                    'In the TikTok app open the sound, tap Share → Copy link, and paste it here. A sound name ("Chicken Banana - Crazy Music Channel") works too. ' +
-                    'TikTok adds the sound with its credit. If TikTok cannot find it, the video is not posted to TikTok.'
+                    'The song\'s name, optionally " - " and the artist, as TikTok shows it. TikTok Studio looks in your Favorites first, then searches its sound library. ' +
+                    'A sound link works too, but not one to an "original sound". If TikTok cannot find it, the video is not posted to TikTok.'
                   }
                   value={sound}
                   onSave={(v) => void save({ tiktok_sound: v })}
@@ -277,7 +277,7 @@ export function AudioSection({
                     </a>
                   </p>
                 )}
-                {!sound && <p className="text-[14px] font-medium text-honey-ink">Paste a TikTok sound link, or TikTok videos will not post.</p>}
+                {!sound && <p className="text-[14px] font-medium text-honey-ink">Type the TikTok sound name, or TikTok videos will not post.</p>}
               </>
             )}
           </fieldset>

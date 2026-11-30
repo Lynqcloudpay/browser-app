@@ -3055,24 +3055,52 @@ export class ChannelBrowserAgent {
       const search = page.locator('input[placeholder="Search sounds"]').first();
       await search.waitFor({ state: 'visible', timeout: 20000 });
       await gotIt();
-      await search.fill([title, artist].filter(Boolean).join(' '));
-      await search.press('Enter');
 
-      const items = page.locator('.MusicPanelMusicItem__content');
-      await items.first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-      await page.waitForTimeout(1500);
-      const rows = await items.evaluateAll((els) =>
-        els.map((el) => ({
-          title: (el.querySelector('.MusicPanelMusicItem__infoBasicTitle')?.textContent || '').trim(),
-          desc: (el.querySelector('.MusicPanelMusicItem__infoBasicDesc')?.textContent || '').trim(),
-        }))
-      );
-      const index = pickSoundResult(rows, title, artist);
+      const items = page.locator('.MusicPanelMusicItem__content').filter({ visible: true });
+      const readRows = async () => {
+        await items.first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        return items.evaluateAll((els) =>
+          els.map((el) => ({
+            title: (el.querySelector('.MusicPanelMusicItem__infoBasicTitle')?.textContent || '').trim(),
+            desc: (el.querySelector('.MusicPanelMusicItem__infoBasicDesc')?.textContent || '').trim(),
+          }))
+        );
+      };
+
+      // 1. The owner's Favorites tab (they save the channel's song there), so the exact saved sound is used.
+      let rows: Array<{ title: string; desc: string }> = [];
+      let index = -1;
+      let where = 'Favorites';
+      const favTab = page
+        .getByRole('tab', { name: /^\s*favou?rites\s*$/i })
+        .or(page.getByText(/^\s*favou?rites\s*$/i))
+        .filter({ visible: true })
+        .first();
+      if (await favTab.isVisible({ timeout: 3000 }).catch(() => false)) {
+        await favTab.click({ timeout: 5000 }).catch(() => {});
+        await gotIt();
+        rows = await readRows();
+        index = pickSoundResult(rows, title, artist);
+        if (index < 0) console.log(`[ChannelBrowserAgent-${this.channelId}] TikTok sound "${title}" is not in Favorites (${rows.length} sounds there); searching the library.`);
+      }
+
+      // 2. Search TikTok's sound library by name.
+      if (index < 0) {
+        where = 'library search';
+        await search.fill([title, artist].filter(Boolean).join(' '));
+        await search.press('Enter');
+        rows = await readRows();
+        index = pickSoundResult(rows, title, artist);
+      }
       if (index < 0) {
         const seen = rows.slice(0, 5).map((r) => `${r.title} (${r.desc})`).join('; ');
-        return { ok: false, message: `TikTok has no sound matching "${query}" in its library${seen ? `. First results: ${seen}` : ''}.` };
+        const tip = /^original sound\b/i.test(title)
+          ? ' The link is to an "original sound", which TikTok\'s search cannot find: type the song\'s name instead (e.g. "Chicken Banana - Crazy Music Channel").'
+          : '';
+        return { ok: false, message: `TikTok has no sound matching "${query}" in Favorites or its library${seen ? `. First results: ${seen}` : ''}.${tip}` };
       }
-      console.log(`[ChannelBrowserAgent-${this.channelId}] TikTok sound: adding "${rows[index].title}" (${rows[index].desc}).`);
+      console.log(`[ChannelBrowserAgent-${this.channelId}] TikTok sound: adding "${rows[index].title}" (${rows[index].desc}) from ${where}.`);
       await items.nth(index).locator('.MusicPanelMusicItem__operation button').last().click({ timeout: 10000 });
       await page.waitForTimeout(3000);
       await gotIt();
