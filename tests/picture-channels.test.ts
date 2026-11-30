@@ -37,7 +37,23 @@ async function runTests(): Promise<void> {
     assert.strictEqual(parsed2.title, 'Sienna');
     assert.strictEqual(parsed2.caption.split('DM to book!').length - 1, 1, 'CTA footer not duplicated');
     assert(parsed2.prompt.includes('brunette model in satin dress'));
-    console.log('ok parsePictureChatGptReply (code blocks, labeled sections, CTA footer)');
+
+    // Two Plain text blocks where the second one is preceded by "Grok prompt" (matching ChatGPT screenshot layout)
+    const twoBlockReply = [
+      '```',
+      'Midnight Subway Editorial — Iman\n\nMeet Iman, styled in metallic satin and leather.\n#AIModel #Editorial #Fashion',
+      '```',
+      'Grok prompt',
+      '```',
+      'Create a photorealistic fashion editorial in vertical 4:5 format for Instagram. Imani is a fictional 28-year-old Black woman on an Art Deco subway platform.',
+      '```',
+    ].join('\n');
+    const parsed3 = parsePictureChatGptReply(twoBlockReply, 'DM to book', 'AI Models');
+    assert(parsed3.prompt.startsWith('Create a photorealistic fashion editorial'), 'selects Grok prompt block over caption block');
+    assert.strictEqual(parsed3.title, 'Midnight Subway Editorial — Iman');
+    assert(parsed3.caption.includes('Meet Iman'), 'uses first block for Instagram caption');
+    assert(parsed3.caption.includes('DM to book'), 'appends CTA footer');
+    console.log('ok parsePictureChatGptReply (code blocks, labeled sections, two-block Grok prompt, CTA footer)');
   }
 
   // 2. Random selection helper

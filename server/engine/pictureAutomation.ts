@@ -86,13 +86,32 @@ export function parsePictureChatGptReply(
     return '';
   };
 
-  // 1. Prompt: prefer code block if >= 40 chars, else labeled Prompt section, else longest prose block
+  // 1. Prompt: prefer code block preceded by "Grok prompt" / "Image prompt", else longest code block, else labeled/prose
   let prompt = '';
-  const codeBlocks = [...text.matchAll(/```(?:[a-zA-Z0-9_-]*\n)?([\s\S]*?)```/g)]
-    .map((m) => (m[1] || '').trim())
-    .filter((b) => b.length >= 25);
-  if (codeBlocks.length > 0) {
-    prompt = codeBlocks.reduce((best, cur) => (cur.length > best.length ? cur : best), '');
+  const codeMatches = [...text.matchAll(/```(?:[a-zA-Z0-9_-]*\n)?([\s\S]*?)```/g)]
+    .map((m) => ({
+      body: (m[1] || '').trim(),
+      index: m.index ?? 0,
+    }))
+    .filter((b) => b.body.length >= 25);
+  let chosenBlockIdx = -1;
+  if (codeMatches.length > 0) {
+    const promptHeadingRe = /^(?:#+\s*)?(?:\*{0,2})(?:grok\s*(?:image\s*)?prompt|image\s*prompt)(?:\*{0,2})\s*[:\-]?$/i;
+    const grokMatchIdx = codeMatches.findIndex((b) => {
+      const before = text.slice(Math.max(0, b.index - 120), b.index).trimEnd();
+      const lastLine = (before.split('\n').pop() || '').trim();
+      return promptHeadingRe.test(lastLine);
+    });
+    if (grokMatchIdx >= 0) {
+      chosenBlockIdx = grokMatchIdx;
+    } else {
+      let bestIdx = 0;
+      for (let i = 1; i < codeMatches.length; i++) {
+        if (codeMatches[i].body.length > codeMatches[bestIdx].body.length) bestIdx = i;
+      }
+      chosenBlockIdx = bestIdx;
+    }
+    prompt = codeMatches[chosenBlockIdx].body;
   }
   if (!prompt) {
     const labeled = matchSection(/^\s*(?:\*{0,2})(?:grok\s*image\s*prompt|grok\s*prompt|image\s*prompt|prompt)(?:\*{0,2})\s*[:\-]\s*(.*)$/i);
@@ -106,6 +125,9 @@ export function parsePictureChatGptReply(
       .trim();
   }
   prompt = prompt.replace(/```/g, '').trim();
+
+  // Other code blocks (e.g. a separate caption/title block when ChatGPT sends two Plain text blocks)
+  const otherBlocks = codeMatches.filter((_, i) => i !== chosenBlockIdx).map((b) => b.body);
 
   // 2. Title / Model Name
   let title = '';
@@ -124,9 +146,17 @@ export function parsePictureChatGptReply(
           l.length >= 3 &&
           l.length <= 90 &&
           !l.startsWith('#') &&
-          !/^(?:grok|prompt|image\s*prompt|caption|instagram\s*caption|hashtags?)\s*[:\-]?$/i.test(l)
+          !/^(?:grok(?:\s*image)?\s*prompt|prompt|image\s*prompt|caption|instagram\s*caption|hashtags?|plain\s*text|you\s*said:?|chatgpt\s*said:?)$/i.test(l)
       );
     if (candidateLine) title = cleanHeading(candidateLine);
+  }
+  if (!title && otherBlocks.length > 0) {
+    const line = otherBlocks
+      .join('\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l.length >= 3 && l.length <= 90 && !l.startsWith('#'));
+    if (line) title = cleanHeading(line);
   }
   if (!title && prompt) {
     const first = cleanHeading(prompt.split('\n')[0]);
@@ -142,7 +172,9 @@ export function parsePictureChatGptReply(
     .filter((l) => l.includes('#') && !/^#+\s/.test(l));
   const hashtags = hashtagLines.join(' ').trim();
 
-  if (!caption) {
+  if (!caption && otherBlocks.length > 0) {
+    caption = otherBlocks.join('\n\n').trim();
+  } else if (!caption) {
     caption = [title, hashtags || `#${safeChannel.replace(/\s+/g, '')} #AIModel #VirtualModel`]
       .filter(Boolean)
       .join('\n\n');
@@ -626,11 +658,14 @@ export class PictureBrowserAgent {
     }
 
     const beforeSnapshot = await page.evaluate(() => {
-      const turns = Array.from(document.querySelectorAll('article, [data-message-author-role="assistant"]'));
-      const last = turns[turns.length - 1] as HTMLElement | undefined;
+      const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+      const mainEl = (document.querySelector('main') as HTMLElement | null) || document.body;
+      const blocksBefore = Array.from(document.querySelectorAll('pre, [data-testid="chatgpt-writing-block"]'))
+        .map((el) => norm((el as HTMLElement).innerText || ''))
+        .filter(Boolean);
       return {
-        turnCount: turns.length,
-        lastText: (last?.innerText || '').trim(),
+        pageTextBefore: norm(mainEl.innerText || ''),
+        blocksBefore,
         sentCount: (document.body.innerText.match(/You said:/g) || []).length,
       };
     });
@@ -704,19 +739,93 @@ export class PictureBrowserAgent {
       }
       if (Date.now() - sentAt < 5000) continue;
 
+      // Scroll the conversation container to the bottom so the latest reply is rendered in the DOM
+      await page
+        .evaluate(() => {
+          const main = document.querySelector('main') as HTMLElement | null;
+          const scrollers = Array.from(document.querySelectorAll('main div, main section'));
+          for (const s of scrollers) {
+            const st = getComputedStyle(s);
+            if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && s.scrollHeight > s.clientHeight) {
+              s.scrollTop = s.scrollHeight;
+            }
+          }
+          if (main) main.scrollTop = main.scrollHeight;
+          window.scrollTo(0, document.body.scrollHeight);
+        })
+        .catch(() => {});
+
       const reply = await page.evaluate((prev) => {
-        const turns = Array.from(document.querySelectorAll('article, [data-message-author-role="assistant"]'));
-        // Prefer assistant turns if attribute present
-        const assistants = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
-        const list = assistants.length > 0 ? assistants : turns;
-        const last = list[list.length - 1] as HTMLElement | undefined;
-        const text = (last?.innerText || '').replace(/^ChatGPT said:\s*/i, '').trim();
-        // If there is a writing card inside the last turn, grab its body too
-        const card = last?.querySelector('[data-testid="chatgpt-writing-block"]') as HTMLElement | null;
-        const cardText = (card?.innerText || '').trim();
-        const combined = cardText && !text.includes(cardText.slice(0, 60)) ? `${text}\n\n${cardText}` : text;
-        const isNew = list.length > prev.turnCount || (combined.length >= 40 && combined !== prev.lastText);
-        return { text: isNew ? combined : '' };
+        const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+        const stripBlockChrome = (raw: string) =>
+          raw
+            .replace(/^(?:plain\s*text|copy(?:\s*code)?|code)\s*\n+/i, '')
+            .replace(/\n+(?:copy(?:\s*code)?)$/i, '')
+            .trim();
+
+        const isNewText = (candidate: string) => {
+          const n = norm(candidate);
+          if (n.length < 25) return false;
+          if (prev.blocksBefore.includes(n)) return false;
+          const head = n.slice(0, 120);
+          if (head && prev.pageTextBefore.includes(head)) return false;
+          return true;
+        };
+
+        // 1. Collect brand-new code blocks (<pre>) and writing cards in page order
+        const blockNodes = Array.from(document.querySelectorAll('pre, [data-testid="chatgpt-writing-block"]'));
+        const newBlocks: string[] = [];
+        for (const el of blockNodes) {
+          const rawEl = (el as HTMLElement).innerText || '';
+          const nRaw = norm(rawEl);
+          if (!nRaw || prev.blocksBefore.includes(nRaw)) continue;
+          const body = stripBlockChrome(rawEl);
+          if (!isNewText(body)) continue;
+          // Preserve a preceding label like "Grok prompt" if one sits right above the code block
+          let label = '';
+          let cur: HTMLElement | null = el as HTMLElement;
+          for (let depth = 0; depth < 3 && cur && !label; depth++) {
+            const prevSib = cur.previousElementSibling as HTMLElement | null;
+            const sibText = (prevSib?.innerText || '').trim();
+            if (sibText && sibText.length <= 60 && /grok|prompt|caption|title/i.test(sibText)) {
+              label = sibText;
+              break;
+            }
+            cur = cur.parentElement;
+          }
+          const fenced = el.tagName === 'PRE' ? `\`\`\`\n${body}\n\`\`\`` : body;
+          newBlocks.push(label ? `${label}\n${fenced}` : fenced);
+        }
+
+        // 2. Also capture prose/caption after the last "You said:" marker (ChatGPT now renders without <article>)
+        const mainText = ((document.querySelector('main') as HTMLElement | null)?.innerText || document.body.innerText || '').trim();
+        let tailAfterPrompt = '';
+        const markers = [...mainText.matchAll(/You said:/g)];
+        if (markers.length > 0 && markers.length >= prev.sentCount) {
+          const lastIdx = markers[markers.length - 1].index ?? 0;
+          tailAfterPrompt = mainText
+            .slice(lastIdx)
+            .replace(/^You said:\s*(?:\nnext\b)?/i, '')
+            .replace(/\bChatGPT said:\s*/gi, '')
+            .trim();
+        } else if (norm(mainText).length > prev.pageTextBefore.length + 40) {
+          // Virtualized or no "You said:" label: take prose from the bottom if it isn't old page text
+          const chunk = mainText.slice(-4000).trim();
+          if (isNewText(chunk)) tailAfterPrompt = chunk;
+        }
+
+        if (newBlocks.length > 0 && tailAfterPrompt) {
+          // Include fenced new blocks + any extra non-code lines (e.g. hashtags/title) from the new turn
+          const extraLines = tailAfterPrompt
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => l && !newBlocks.some((b) => b.includes(l)))
+            .join('\n');
+          return { text: [newBlocks.join('\n\n'), extraLines].filter(Boolean).join('\n\n') };
+        }
+        if (newBlocks.length > 0) return { text: newBlocks.join('\n\n') };
+        if (tailAfterPrompt && isNewText(tailAfterPrompt)) return { text: tailAfterPrompt };
+        return { text: '' };
       }, beforeSnapshot);
 
       if (!reply.text || reply.text.length < 40) {
