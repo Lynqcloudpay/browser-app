@@ -3,6 +3,7 @@ import assert from 'assert';
 import { chromium } from 'playwright';
 
 import { dismissPopups, installPopupGuards, pickSafeButton } from '../server/engine/popups';
+import { answerYouTubePublishPrompt } from '../server/engine/jevBrowserAutomation';
 
 /**
  * Pop-up handling against stand-in pages in a throw-away headless browser (never a channel profile).
@@ -96,6 +97,22 @@ async function main(): Promise<void> {
     await page.setContent('<!doctype html><body><p>Type to imagine</p></body>');
     assert.deepStrictEqual(await dismissPopups(page), []);
     console.log('ok quiet page untouched');
+
+    // 5. YouTube's confirmation pop-up after Publish: tick its box, click Publish anyway (never Cancel), and leave the
+    //    upload dialog and YouTube's own "Video published" dialog alone.
+    await page.setContent(`<!doctype html><body>
+      <div role="dialog" id="upload"><button id="done-button">Publish</button></div>
+      <div role="dialog" id="prompt" style="position:fixed;inset:20px;background:#fff">
+        <p>We're still checking your content for copyright issues. Confirm before you publish.</p>
+        <div role="checkbox" aria-checked="false" onclick="this.setAttribute('aria-checked','true')">I understand</div>
+        <button onclick="document.body.dataset.clicked='cancel'">Cancel</button>
+        <button onclick="document.body.dataset.clicked=document.querySelector('#prompt [role=checkbox]').getAttribute('aria-checked')==='true'?'publish-ticked':'publish-unticked'">Publish anyway</button>
+      </div></body>`);
+    assert.strictEqual(await answerYouTubePublishPrompt(page, 2000), true);
+    assert.strictEqual(await page.evaluate(() => document.body.dataset.clicked), 'publish-ticked', 'box ticked, then Publish anyway');
+    await page.setContent(`<!doctype html><body><div role="dialog"><p>Video published</p><button>Got it</button></div></body>`);
+    assert.strictEqual(await answerYouTubePublishPrompt(page, 1000), false, 'the success dialog is left for the caller');
+    console.log('ok YouTube publish pop-up answered');
   } finally {
     await browser.close();
     cleanup();

@@ -3396,7 +3396,21 @@ export class ChannelBrowserAgent {
         .first()
         .getAttribute('href', { timeout: 3000 })
         .catch(() => null);
+
+      // 6b. Let YouTube finish its own checks first. Publishing while they run ("We recommend keeping this video private …
+      // until checks are complete") opens a "still reviewing" pop-up, which the run did not answer, so nothing was published.
+      const checksDone = await page
+        .waitForFunction(() => {
+          const text = ((document.querySelector('ytcp-uploads-dialog') as HTMLElement | null)?.innerText || '').toLowerCase();
+          return /checks complete|no issues found|copyright claim found|issues found/.test(text);
+        }, undefined, { timeout: 5 * 60 * 1000, polling: 2000 })
+        .then(() => true)
+        .catch(() => false);
+      console.log(`[ChannelBrowserAgent] YouTube checks ${checksDone ? 'complete' : 'still running after 5 minutes; publishing anyway'}.`);
+      await dismissYouTubeNag();
+
       await page.locator('#done-button').first().click({ timeout: 15000 });
+      if (await answerYouTubePublishPrompt(page)) await snap('publish_prompt_answered');
 
       // 7. Only YouTube's own confirmation dialog counts: "Video published", or "Video processing" (a Short is public once its
       // SD version has processed; checks already passed). A link elsewhere on the page does not count: the upload dialog
@@ -5478,6 +5492,46 @@ export async function tikTokVideoLink(page: Page, title = ''): Promise<string | 
     )
     .catch(() => []);
   return pickTikTokLink(items, title);
+}
+
+/**
+ * After Publish, YouTube Studio may open a confirmation pop-up about its checks ("still checking / reviewing your
+ * content", copyright, "confirm before publishing"), sometimes with a box to tick. The owner wants these answered: tick
+ * the pop-up's unticked confirmation boxes, then click its confirming button (Publish / Publish anyway / Continue /
+ * Confirm / Got it / OK). Never Cancel, Back, Keep private, Wait or Edit. Only a pop-up OTHER than the upload dialog whose
+ * text is about checks counts. Its text is logged so the exact wording is on record. True when one was answered.
+ */
+export async function answerYouTubePublishPrompt(page: Page, waitMs = 15000): Promise<boolean> {
+  const prompt = page
+    .locator('tp-yt-paper-dialog, ytcp-dialog, ytcp-confirmation-dialog, [role="dialog"], [role="alertdialog"]')
+    .filter({ visible: true })
+    .filter({ hasNot: page.locator('#done-button') }) // not the upload dialog itself
+    .filter({ hasNotText: /video published|video processing|verify it'?s you/i }) // YouTube's success dialogs: the caller reads them
+    .filter({ hasText: /check|review|copyright|claim|confirm|before (you )?publish|verif/i })
+    .last();
+  if (!(await prompt.waitFor({ state: 'visible', timeout: waitMs }).then(() => true).catch(() => false))) return false;
+  const text = ((await prompt.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  if (/verify it'?s you/i.test(text)) return false; // a Google sign-in check: never clicked through (handled by the caller)
+  console.log(`[ChannelBrowserAgent] YouTube pop-up after Publish: "${text.slice(0, 400)}"`);
+
+  const boxes = prompt.locator('[role="checkbox"][aria-checked="false"], ytcp-checkbox-lit [aria-checked="false"], input[type="checkbox"]:not(:checked)');
+  for (let i = 0, n = await boxes.count().catch(() => 0); i < n && i < 5; i++) {
+    await boxes.nth(i).click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(300);
+  }
+  const confirm = prompt
+    .locator('button, [role="button"], ytcp-button')
+    .filter({ hasText: /^\s*(publish( anyway| now)?|continue|confirm|got it|ok|okay|yes|i understand|done)\s*$/i })
+    .filter({ hasNotText: /cancel|back|keep private|wait|edit|go back|not now/i })
+    .filter({ visible: true })
+    .last();
+  if (!(await confirm.isVisible({ timeout: 3000 }).catch(() => false))) {
+    console.warn('[ChannelBrowserAgent] YouTube pop-up has no confirm button the app recognises; leaving it.');
+    return false;
+  }
+  await confirm.click({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+  return true;
 }
 
 /**
