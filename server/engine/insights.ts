@@ -944,7 +944,7 @@ export function insightsView(channelId: number) {
 // ---------------------------------------------------------------- repeated ideas
 
 const STOP = new Set(
-  'this that the a an is was are to for by of and or just mr mrs apple baby tiny little big has have so too very not ready with who what how its it in on at vs got went who\'s'.split(' ')
+  'this that the a an is was are to for by of and or just mr mrs apple baby tiny little big has have so too very not ready with who what how its it in on at vs got went who\'s his her him he she they them their my your our you we gets'.split(' ')
 );
 
 const titleWords = (t: string) =>
@@ -968,12 +968,31 @@ const distinctivePairs = (t: string) => {
 };
 
 /**
+ * True for a heading of ChatGPT's answer ("Grok video prompt", "🍎 TikTok Title", "Plain text") that was read by
+ * mistake as the video's title. Such a title says nothing about the idea, so it is never compared.
+ */
+export function isSectionHeading(t: string): boolean {
+  const w = titleWords(t);
+  if (!w.length) return true;
+  const HEAD = new Set(['grok', 'tiktok', 'youtube', 'video', 'prompt', 'title', 'caption', 'hashtag', 'hashtags', 'plain', 'text', 'writing', 'start', 'the', 'and', 'for']);
+  return w.every((x) => HEAD.has(x));
+}
+
+/** The title part of a caption that has the title and the hashtags on one line (Mr.Banana's chat), or ''. */
+export function titleFromCaption(caption: string): string {
+  const line = (caption || '').split('\n').find((l) => l.trim() && !l.trim().startsWith('#')) || '';
+  const t = line.split('#')[0].replace(/^[🍎🎬"'\s]+|["'\s]+$/g, '').trim();
+  return t.length > 5 && t.length < 140 && !isSectionHeading(t) ? t : '';
+}
+
+/**
  * The earlier title a new title copies, or null. A copy shares a distinctive two-word phrase ("snoot dance") with ONE
  * earlier video. Phrases found in two or more earlier titles are the channel's style ("outdanced mr", "dance moves")
  * and are allowed. Pure, for tests.
  */
 export function repeatsEarlierIdea(title: string, earlier: string[]): string | null {
-  const unique = [...new Set(earlier.map((t) => t.trim()).filter(Boolean))];
+  if (isSectionHeading(title)) return null;
+  const unique = [...new Set(earlier.map((t) => t.trim()).filter((t) => t && !isSectionHeading(t)))];
   const count = new Map<string, number>();
   for (const t of unique) for (const p of distinctivePairs(t)) count.set(p, (count.get(p) || 0) + 1);
   for (const p of distinctivePairs(title)) {

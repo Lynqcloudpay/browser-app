@@ -35,6 +35,8 @@ import {
   DEFAULT_COMMENTS,
   realVideoUrl,
   repeatsEarlierIdea,
+  isSectionHeading,
+  titleFromCaption,
   retryMessage,
   cleanSong,
   detailsQuestion,
@@ -117,6 +119,18 @@ async function run(): Promise<void> {
   assert.strictEqual(repeatsEarlierIdea('This Tiny Pufferfish Just OUTDANCED Mr. Apple! 🍎🐡', history), null, 'the channel style (in 2+ titles) is allowed');
   assert.strictEqual(repeatsEarlierIdea('This Baby Penguin Slides Into a SNOWBALL FIGHT! 🍎🐧', history), null);
   assert.strictEqual(repeatsEarlierIdea('Mr. Apple & Friends Dance Battle', ['Mr. Apple & Friends Dance Battle']), 'Mr. Apple & Friends Dance Battle');
+  // A section heading read by mistake ("Grok video prompt") is never a title, so it never "repeats" (Mr.Banana looped on it)
+  assert.strictEqual(repeatsEarlierIdea('Grok video prompt', ['Grok video prompt', 'Baby Zebra — Treehouse Zigzag']), null);
+  assert.ok(isSectionHeading('Grok video prompt') && isSectionHeading('🍎 TikTok Title') && isSectionHeading('Plain text'));
+  assert.ok(!isSectionHeading('Baby Chinchilla — Royal Shuffle'));
+  // Pronouns are not ideas: "his head" in two different stories is not a copy
+  assert.strictEqual(repeatsEarlierIdea('HIS HEAD GOT TRAPPED IN A GIANT BUBBLE! 🫧🦌😱😂 #Shorts', ['WHO MADE HIS HEAD THIS BIG?! 🎄🪞🐒🤣 #Shorts']), null);
+  // Mr.Banana writes the title and the hashtags on one line
+  assert.strictEqual(
+    titleFromCaption('The Baby Tapir Invented a Train Station Dance! 🚂🍌 #MrBanana #BabyTapir #KidsDance'),
+    'The Baby Tapir Invented a Train Station Dance! 🚂🍌'
+  );
+  assert.strictEqual(titleFromCaption('#MrBanana #BabyTapir'), '');
   assert.ok(retryMessage('A', 'B').startsWith('next.') && retryMessage('A', 'B').includes('"B"'));
 
   // TikTok link: the row of THIS post, never a failed row or another video's row

@@ -53,6 +53,8 @@ import {
   recentTitles,
   winnerTitles,
   repeatsEarlierIdea,
+  isSectionHeading,
+  titleFromCaption,
   type TrendItem,
 } from './insights';
 
@@ -1075,7 +1077,10 @@ export class ChannelBrowserAgent {
     }
 
     const channelName = ch?.name || 'Dance Video';
-    const cleanTitle = domData.title || (this.channelId === 1 ? 'Mr. Apple & Friends Dance Battle' : `${channelName} Video`);
+    // A heading such as "Grok video prompt" is not a title (it made every idea look like a repeat): use the caption's
+    // title part instead (Mr.Banana's chat writes the title and the hashtags on one line).
+    const readTitle = domData.title && !isSectionHeading(domData.title) ? domData.title : titleFromCaption(domData.hook);
+    const cleanTitle = readTitle || (this.channelId === 1 ? 'Mr. Apple & Friends Dance Battle' : `${channelName} Video`);
     const cleanHook = domData.hook || (hashtagHint !== '#' ? hashtagHint : `#${channelName.replace(/\s+/g, '')} #DanceChallenge #Viral`);
 
     return {
