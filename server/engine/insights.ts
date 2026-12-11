@@ -980,9 +980,13 @@ export function isSectionHeading(t: string): boolean {
 
 /** The title part of a caption that has the title and the hashtags on one line (Mr.Banana's chat), or ''. */
 export function titleFromCaption(caption: string): string {
-  const line = (caption || '').split('\n').find((l) => l.trim() && !l.trim().startsWith('#')) || '';
-  const t = line.split('#')[0].replace(/^[🍎🎬"'\s]+|["'\s]+$/g, '').trim();
-  return t.length > 5 && t.length < 140 && !isSectionHeading(t) ? t : '';
+  for (const rawLine of (caption || '').split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const t = trimmed.split('#')[0].replace(/^[🍎🎬"'\s]+|["'\s]+$/g, '').trim();
+    if (t.length > 5 && t.length < 140 && !isSectionHeading(t)) return t;
+  }
+  return '';
 }
 
 /**

@@ -36,6 +36,11 @@ async function run(): Promise<void> {
     'a hashtag line that already holds the title is not doubled'
   );
   assert.strictEqual(reelCaption('Big Dance', '#MrBanana #FYP'), 'Big Dance\n\n#MrBanana #FYP', 'title, then hashtags');
+  assert.strictEqual(
+    reelCaption('Grok video prompt', "The Baby Gecko's Temple Tile Challenge! #MrBanana"),
+    "The Baby Gecko's Temple Tile Challenge! #MrBanana",
+    'section headings never appear in Instagram/Facebook captions'
+  );
   assert.strictEqual(pickSoundResult(rows, 'Chicken Banana', 'CrazyMusicChannel'), 3, 'creator name from the sound page (no spaces) still matches');
 
   // 1a. Pasted TikTok sound links

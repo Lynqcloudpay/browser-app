@@ -985,12 +985,27 @@ export class ChannelBrowserAgent {
       }
       let writingPrompt = '';
       let writingTitle = '';
+      let writingCardTitle = '';
+      let writingCardHook = '';
       for (const card of Array.from(document.querySelectorAll('[data-testid="chatgpt-writing-block"]'))) {
         const full = ((card as HTMLElement).innerText || '').trim();
         const header = card.querySelector('header');
         const headText = header ? ((header as HTMLElement).innerText || '').trim() : '';
         const body = headText && full.startsWith(headText) ? full.slice(headText.length).trim() : full;
-        if (!isVideoPromptText(body)) continue; // e.g. a title + hashtags card
+        if (!isVideoPromptText(body)) {
+          // Capture a short "Title and hashtags" / caption card cleanly so we never fall back to a section heading.
+          if ((/title|hashtag/i.test(headText) || /(?:^|\s)#[\p{L}\d_]+/u.test(body)) && body.length < 600) {
+            const cLines = body.split('\n').map((l) => l.trim()).filter(Boolean);
+            const hLines = cLines.filter((l) => l.includes('#'));
+            const tCand = cLines.find((l) => !l.startsWith('#') && l.length > 5 && l.length < 140) || '';
+            const tClean = (tCand ? tCand.split('#')[0] : hLines[0] ? hLines[0].split('#')[0] : '')
+              .replace(/^[🍎🎬"'#\s]+|["'\s]+$/g, '')
+              .trim();
+            if (hLines.length > 0) writingCardHook = hLines.join(' ').trim();
+            if (tClean && tClean.length > 5) writingCardTitle = tClean;
+          }
+          continue; // e.g. a title + hashtags card
+        }
         if (isDescriptionText(body)) continue; // e.g. a YouTube description / SEO card after the prompt
         writingPrompt = body;
         writingTitle = headText && !/^(writing|start writing)$/i.test(headText) ? headText : '';
@@ -1002,9 +1017,11 @@ export class ChannelBrowserAgent {
 
       const promptCount = assistantTurns.length > 0 ? assistantTurns.length : (latestReplyPrompt ? 1 : 0);
 
-      // 2. Extract Title & Hashtags from the page
+      // 2. Extract Title & Hashtags from the page (prefer a dedicated "Title and hashtags" card/block at the bottom)
       let title = '';
       let hook = '';
+      const headingLineRe = /^(?:writing|start\s+writing|plain\s+text|copy(?:\s+code)?|tiktok\s+title|youtube(?:\s+shorts)?\s+title|title\s*(?:&|and)\s*hashtags?|grok(?:\s+video)?\s+prompt)$/i;
+      const stripUiPrefix = (s: string) => s.replace(/[🍎🎬]/g, '').trim();
       const allNodes = Array.from(document.querySelectorAll('pre, code, [contenteditable="true"], p, div, h1, h2, h3, h4'));
 
       // Look from bottom up for hashtag box
@@ -1015,21 +1032,24 @@ export class ChannelBrowserAgent {
           const lines = text
             .split('\n')
             .map((l) => l.trim())
-            .filter(
-              (l) =>
-                l.length > 0 &&
-                !/^writing$/i.test(l) &&
-                !/^start writing$/i.test(l) &&
-                !/^tiktok title$/i.test(l.replace(/[🍎🎬]/g, '').trim())
-            );
-          const hashLine = lines.find((l) => l.includes('#')) || '';
-          const titleCandidate = lines.find((l) => !l.startsWith('#') && l.length > 5 && l.length < 140) || '';
-          if (hashLine && !hook) hook = hashLine;
+            .filter((l) => l.length > 0 && !headingLineRe.test(stripUiPrefix(l)));
+          const hashLines = lines.filter((l) => l.includes('#'));
+          const combinedHook = hashLines.join(' ').trim();
+          const titleCandidate =
+            lines.find((l) => !l.startsWith('#') && l.length > 5 && l.length < 140) ||
+            (hashLines[0] ? hashLines[0].split('#')[0].trim() : '');
+          if (combinedHook && !hook) hook = combinedHook;
           if (titleCandidate && !title) {
-            title = titleCandidate.replace(/^[🍎🎬"'#\s]+|["'\s]+$/g, '').trim();
+            const cleaned = titleCandidate.replace(/^[🍎🎬"'#\s]+|["'\s]+$/g, '').trim();
+            if (cleaned && !headingLineRe.test(stripUiPrefix(cleaned))) title = cleaned;
           }
           if (title && hook) break;
         }
+      }
+
+      if (!hook && writingCardHook) hook = writingCardHook;
+      if ((!title || headingLineRe.test(stripUiPrefix(title))) && writingCardTitle && !headingLineRe.test(stripUiPrefix(writingCardTitle))) {
+        title = writingCardTitle;
       }
 
       // Fallback for title: check prompt first line or headings with "—" or "vs."
@@ -4789,7 +4809,8 @@ export class ChannelBrowserAgent {
       }
       const ytAudio = audio.youtube;
       try {
-        const cleanTitle = input.title.replace(/\s*#\w+/g, '').trim();
+        const rawYtTitle = input.title.replace(/\s*#\w+/g, '').trim();
+        const cleanTitle = (rawYtTitle && !isSectionHeading(rawYtTitle) ? rawYtTitle : titleFromCaption(input.hook)) || rawYtTitle;
         const ytOptions = { coverPath: input.coverPath || undefined, madeForKids: input.youtubeMadeForKids };
         const ytDescription = [input.hook, ytAudio.credit, '#Shorts'].filter(Boolean).join('\n\n');
         let yt = await this.uploadToYouTubeViaBrowser(ytAudio.path, cleanTitle, ytDescription, ytOptions);
@@ -5553,9 +5574,13 @@ export async function answerYouTubePublishPrompt(page: Page, waitMs = 15000): Pr
  * hook already starts with the title; then only the hook is used (the caption showed the title twice). Pure, for tests.
  */
 export function reelCaption(title: string, hook: string): string {
+  const cleanTitle = title.replace(/\s*\(ChatGPT Browser\)\s*/gi, '').replace(/^["']|["']$/g, '').trim();
+  const safeTitle = cleanTitle && !isSectionHeading(cleanTitle) ? cleanTitle : '';
+  const cleanHook = (hook || '').trim();
+  if (!safeTitle) return cleanHook.slice(0, 2200);
   const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-  const t = squash(title);
-  const parts = t && squash(hook).includes(t) ? [hook] : [title, hook];
+  const t = squash(safeTitle);
+  const parts = t && squash(cleanHook).includes(t) ? [cleanHook] : [safeTitle, cleanHook];
   return parts.map((p) => p.trim()).filter(Boolean).join('\n\n').slice(0, 2200);
 }
 

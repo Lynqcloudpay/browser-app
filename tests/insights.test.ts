@@ -130,6 +130,10 @@ async function run(): Promise<void> {
     titleFromCaption('The Baby Tapir Invented a Train Station Dance! 🚂🍌 #MrBanana #BabyTapir #KidsDance'),
     'The Baby Tapir Invented a Train Station Dance! 🚂🍌'
   );
+  assert.strictEqual(
+    titleFromCaption("Title and hashtags\nThe Baby Snow Leopard's Summit Step! 🐆⛰️🍌 #MrBanana #BabySnowLeopard"),
+    "The Baby Snow Leopard's Summit Step! 🐆⛰️🍌"
+  );
   assert.strictEqual(titleFromCaption('#MrBanana #BabyTapir'), '');
   assert.ok(retryMessage('A', 'B').startsWith('next.') && retryMessage('A', 'B').includes('"B"'));
 

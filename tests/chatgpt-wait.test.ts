@@ -262,6 +262,23 @@ async function main(): Promise<void> {
     assert(mb.cleanTitle.includes('Baby Gecko'), `falls back to caption title instead of section heading (got "${mb.cleanTitle}")`);
     console.log('ok writing card section heading discarded');
 
+    // ── Mr.Banana exact two-card layout ("Grok video prompt" card + "Title and hashtags" card with wrapped hashtags) ──
+    await page.setContent(`<!doctype html><html><body><main>
+      ${writingCard('Grok video prompt', [
+        'Create a funny 6-second vertical 9:16 animation featuring Mr Banana and a baby snow leopard doing a summit step dance.',
+        '6 seconds • Vertical 9:16 • 720p • Sound enabled',
+      ])}
+      ${writingCard('Title and hashtags', [
+        'The Baby Snow Leopard’s Summit Step! 🐆⛰️🍌 #MrBanana #BabySnowLeopard #SummitStep',
+        '#KidsDance #CuteAnimals',
+      ])}
+    </main></body></html>`);
+    const mb2 = await agent.extractPromptAndTitleFromChatGpt(page);
+    assert.strictEqual(mb2.cleanTitle, 'The Baby Snow Leopard’s Summit Step! 🐆⛰️🍌');
+    assert(!/grok video prompt|title and hashtags/i.test(mb2.cleanTitle), 'headings never leak into cleanTitle');
+    assert(mb2.cleanHook.includes('#SummitStep') && mb2.cleanHook.includes('#KidsDance'), 'keeps wrapped hashtag lines');
+    console.log('ok Title and hashtags card extracted cleanly');
+
     await context.close();
   } finally {
     await browser.close();
