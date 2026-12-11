@@ -248,6 +248,20 @@ async function main(): Promise<void> {
     assert(ch1.writingPrompt === '', 'a title/hashtag card is never read as a prompt');
     console.log('ok code-block format unchanged');
 
+    // ── Mr.Banana writing card headed "Grok video prompt": heading must not become writingTitle ──
+    await page.setContent(`<!doctype html><html><body><main>
+      <h3>Grok video prompt</h3>
+      ${writingCard('Grok video prompt', [
+        'Create a funny 6-second vertical 9:16 animation featuring Mr Banana and a baby gecko doing a temple tile dance.',
+        '6 seconds • Vertical 9:16 • 720p • Sound enabled',
+      ])}
+      <pre>The Baby Gecko's Temple Tile Challenge! #MrBanana #Dance</pre>
+    </main></body></html>`);
+    const mb = await agent.extractPromptAndTitleFromChatGpt(page);
+    assert.strictEqual(mb.writingTitle, '', 'section heading in writing card header is discarded');
+    assert(mb.cleanTitle.includes('Baby Gecko'), `falls back to caption title instead of section heading (got "${mb.cleanTitle}")`);
+    console.log('ok writing card section heading discarded');
+
     await context.close();
   } finally {
     await browser.close();

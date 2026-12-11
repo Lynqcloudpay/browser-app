@@ -1083,6 +1083,7 @@ export class ChannelBrowserAgent {
     const cleanTitle = readTitle || (this.channelId === 1 ? 'Mr. Apple & Friends Dance Battle' : `${channelName} Video`);
     const cleanHook = domData.hook || (hashtagHint !== '#' ? hashtagHint : `#${channelName.replace(/\s+/g, '')} #DanceChallenge #Viral`);
 
+    const rawWritingTitle = (domData.writingTitle || '').replace(/^[🍎🎬"'#\s]+|["'\s]+$/g, '').trim();
     return {
       grokPrompt,
       cleanTitle,
@@ -1090,7 +1091,7 @@ export class ChannelBrowserAgent {
       rawText: grokPrompt,
       promptCount: domData.promptCount,
       writingPrompt: (domData.writingPrompt || '').trim(),
-      writingTitle: (domData.writingTitle || '').replace(/^[🍎🎬"'#\s]+|["'\s]+$/g, '').trim(),
+      writingTitle: rawWritingTitle && !isSectionHeading(rawWritingTitle) ? rawWritingTitle : '',
     };
   }
 
@@ -1222,7 +1223,9 @@ export class ChannelBrowserAgent {
         await page.waitForTimeout(800);
         const finalData = await this.extractPromptAndTitleFromChatGpt(page);
         grokPrompt = chosen || finalData.grokPrompt;
-        cleanTitle = (fromWritingCard && finalData.writingTitle) || finalData.cleanTitle;
+        const safeWritingTitle =
+          fromWritingCard && finalData.writingTitle && !isSectionHeading(finalData.writingTitle) ? finalData.writingTitle : '';
+        cleanTitle = safeWritingTitle || finalData.cleanTitle;
         cleanHook = finalData.cleanHook;
         console.log(
           `[ChannelBrowserAgent-${this.channelId}] Brand new ChatGPT prompt finished writing (${grokPrompt.length} chars)! Title: "${cleanTitle}"`
@@ -3573,11 +3576,11 @@ export class ChannelBrowserAgent {
         // TikTok pre-fills the caption with the file name a moment after the upload starts and overwrites anything
         // typed before that, so: wait for its pre-fill, type, then check the caption really holds the title.
         const cleanTitle = title.replace(/\s*\(ChatGPT Browser\)\s*/gi, '').replace(/^["']|["']$/g, '').trim();
-        const cleanCaption = `${cleanTitle} ${hook}`.trim();
+        const cleanCaption = tikTokCaption(title, hook);
         const captionSelector = 'div[contenteditable="true"], textarea, div[role="combobox"]';
         const captionText = async () =>
           ((await page.locator(captionSelector).first().innerText({ timeout: 2000 }).catch(() => '')) || '').trim();
-        const titleStart = cleanTitle.slice(0, 20);
+        const titleStart = (cleanTitle && !isSectionHeading(cleanTitle) ? cleanTitle : cleanCaption).slice(0, 20);
         const captionOk = async () => (await captionText()).includes(titleStart);
         const fillCaption = async (): Promise<boolean> => {
           const captionEl = await page.$(captionSelector);
@@ -3770,13 +3773,18 @@ export class ChannelBrowserAgent {
         // and can still list it as "Failed to publish". Watch this post's row for a while.
         if (isPublished) {
           // With a library sound TikTok renders the video after Post, so the row must stay healthy for a minute.
-          const outcome = await tikTokPostOutcome(page, title, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
+          const outcome = await tikTokPostOutcome(page, cleanCaption, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
           if (outcome === 'failed') {
             const snap = path.join(FRAMES_DIR, `tiktok_failed_${Date.now()}.png`);
             await page.screenshot({ path: snap }).catch(() => {});
-            console.warn(`[ChannelBrowserAgent] TikTok lists the post as "Failed to publish". Screenshot: ${snap}`);
-            // Not published anywhere, so a fresh upload cannot double-post.
-            return { success: false, message: `TikTok accepted Post but then showed "Failed to publish". Screenshot: ${snap}` };
+            console.warn(`[ChannelBrowserAgent] TikTok lists a matching row as "Failed to publish" after Post was clicked. Screenshot: ${snap}`);
+            // Post was already clicked: never auto-retry (an automatic retry caused 3-4 duplicate uploads when an old failed row matched).
+            return {
+              success: true,
+              verified: false,
+              message: `TikTok accepted Post, then showed "Failed to publish" on a matching row (not retried automatically to avoid duplicate posts — check TikTok Studio). Screenshot: ${snap}`,
+              shareUrl: 'https://www.tiktok.com/tiktokstudio/content',
+            };
           }
         }
 
@@ -3786,7 +3794,7 @@ export class ChannelBrowserAgent {
             success: true,
             verified: true,
             message: 'Video successfully uploaded and published to TikTok!',
-            shareUrl: (await tikTokVideoLink(page, title)) || 'https://www.tiktok.com/tiktokstudio/content',
+            shareUrl: (await tikTokVideoLink(page, cleanCaption)) || 'https://www.tiktok.com/tiktokstudio/content',
           };
         } else {
           const framesDir = FRAMES_DIR;
@@ -5549,6 +5557,20 @@ export function reelCaption(title: string, hook: string): string {
   const t = squash(title);
   const parts = t && squash(hook).includes(t) ? [hook] : [title, hook];
   return parts.map((p) => p.trim()).filter(Boolean).join('\n\n').slice(0, 2200);
+}
+
+/**
+ * Clean TikTok caption: strips browser tags/quotes from `title`, drops section headings like "Grok video prompt",
+ * and avoids repeating `title` when `hook` already includes it. Pure, for tests.
+ */
+export function tikTokCaption(title: string, hook: string): string {
+  const rawTitle = title.replace(/\s*\(ChatGPT Browser\)\s*/gi, '').replace(/^["']|["']$/g, '').trim();
+  const cleanTitle = rawTitle && !isSectionHeading(rawTitle) ? rawTitle : '';
+  const cleanHook = (hook || '').trim();
+  if (!cleanTitle) return cleanHook;
+  const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const t = squash(cleanTitle);
+  return t && squash(cleanHook).includes(t) ? cleanHook : [cleanTitle, cleanHook].filter(Boolean).join(' ').trim();
 }
 
 /**

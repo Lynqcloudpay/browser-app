@@ -9,7 +9,7 @@ import { AddressInfo } from 'net';
 import { createApp } from '../server/index';
 import { shutdownAllAgents } from '../server/engine/agentRegistry';
 import { addMusicBed, audioToolsAvailable, detectSongExtension, makeMutedVideo, makeVideoWithSong, makeReelsCopy, mediaDuration } from '../server/engine/audioMix';
-import { parseSoundQuery, parseTikTokSoundLink, pickSoundResult, tikTokRowsFor, reelCaption } from '../server/engine/jevBrowserAutomation';
+import { parseSoundQuery, parseTikTokSoundLink, pickSoundResult, tikTokRowsFor, reelCaption, tikTokCaption } from '../server/engine/jevBrowserAutomation';
 
 const ffprobeStreams = (file: string) =>
   execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).toString().trim().split('\n');
@@ -62,7 +62,23 @@ async function run(): Promise<void> {
   assert.ok(/Failed to publish/.test(found[0]) && !/Failed/.test(found[1]) && /4:56 PM/.test(found[2]));
   assert.ok(!/Quokka/.test(found[2]), 'a row stops before the next video');
   assert.deepStrictEqual(tikTokRowsFor(listText, 'Some other video'), []);
-  console.log('ok TikTok Posts rows');
+
+  // Section headings like "Grok video prompt" must not leak into TikTok captions or match stale failed rows
+  assert.strictEqual(
+    tikTokCaption('Grok video prompt', "The Baby Gecko's Temple Tile Challenge! #MrBanana"),
+    "The Baby Gecko's Temple Tile Challenge! #MrBanana",
+  );
+  assert.strictEqual(
+    tikTokCaption('The Baby Gecko Dance!', 'The Baby Gecko Dance! #MrBanana'),
+    'The Baby Gecko Dance! #MrBanana',
+  );
+  const geckoCaption = tikTokCaption('Grok video prompt', "The Baby Gecko's Temple Tile Challenge! #MrBanana");
+  const mixedList = [
+    'Grok video prompt The Baby Snow Leopard... Failed to publish',
+    `${geckoCaption} Dec 11, 6:01 AM`,
+  ].join('\n');
+  assert.strictEqual(tikTokRowsFor(mixedList, geckoCaption).length, 1, 'matches only the new Gecko post, not stale Grok video prompt failures');
+  console.log('ok TikTok Posts rows & captions');
 
   // 2. Song file types
   assert.strictEqual(detectSongExtension(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(20)])), '.mp3');
