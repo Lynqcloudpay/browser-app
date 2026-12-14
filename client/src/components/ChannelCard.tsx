@@ -47,18 +47,19 @@ interface ChannelCardProps {
   channel: ChannelView;
   starting: boolean;
   onMake: () => void;
+  onMakeOnly: () => void;
 }
 
-export function ChannelCard({ channel: ch, starting, onMake }: ChannelCardProps) {
+export function ChannelCard({ channel: ch, starting, onMake, onMakeOnly }: ChannelCardProps) {
   const running = isRunBusy(ch.runStatus);
   const platforms = platformsText(ch);
-  const blocked = !platforms
-    ? 'Turn on a platform on the channel page first.'
-    : isAccountBusy(ch.accounts)
-      ? 'A login check is in progress.'
-      : running
-        ? 'A video is already being made.'
-        : null;
+  // Making without posting needs no platform, so only a login check or a run in progress blocks it.
+  const busyReason = isAccountBusy(ch.accounts)
+    ? 'A login check is in progress.'
+    : running
+      ? 'A video is already being made.'
+      : null;
+  const note = busyReason ?? (platforms ? null : 'Posting is off. You can still make a video and post it later.');
   const setup = setupItems(ch);
   const chatHref = `#/channel/${ch.id}`;
 
@@ -146,14 +147,19 @@ export function ChannelCard({ channel: ch, starting, onMake }: ChannelCardProps)
       )}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-        <Button variant="primary" busy={starting} disabled={blocked !== null} onClick={onMake}>
-          Make a video
+        {platforms && (
+          <Button variant="primary" busy={starting} disabled={busyReason !== null} onClick={onMake}>
+            Make and post
+          </Button>
+        )}
+        <Button variant={platforms ? 'secondary' : 'primary'} busy={starting} disabled={busyReason !== null} onClick={onMakeOnly}>
+          Make a video, don't post
         </Button>
         <a href={chatHref} className={buttonClass('secondary')}>
           Open
           <span className="sr-only"> {ch.name}</span>
         </a>
-        {blocked && <p className="w-full text-[13px] text-honey-ink">{blocked}</p>}
+        {note && <p className="w-full text-[13px] text-honey-ink">{note}</p>}
       </div>
     </article>
   );

@@ -79,6 +79,7 @@ export function StudioPage({ openNew }: { openNew: boolean }) {
               channel={ch}
               starting={startingId === ch.id}
               onMake={() => void start(ch)}
+              onMakeOnly={() => void start(ch, { noPost: true })}
             />
           ))}
 

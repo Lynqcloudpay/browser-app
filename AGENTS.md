@@ -146,7 +146,7 @@ scripts/               setup.mjs, bootstrap.sh, dailyRun.ts (launchd entry), you
   hashtags from a #-line). Scene 1 is made in Grok with that picture attached; scenes 2–4 start from the previous
   scene's last frame; 4 × 15 s joined. The picture and title readers were written without a live ChatGPT page: if a
   run fails there, the page is saved as `storage/frames/story_state_*.html`.
-- **Make one, don't post** (`POST /channels/:id/run` with `noPost: true`, optional `longVideo` override): makes and checks
+- **Make a video, don't post** (channel card and channel page, works with every posting switch off; `POST /channels/:id/run` with `noPost: true`, optional `longVideo` override): makes and checks
   the video, posts nowhere, skips platform sign-ins; the video waits on the Videos page for "Post now".
 - **Claude films** (`server/engine/claudeFilm.ts`, page #/films): runs the `claude` CLI headless in `~/lemo-opuscar`
   (`KINDRED_OPUSCAR_HOME`) with the owner's claude.ai login (never an API key: `claudeEnv` strips ANTHROPIC_*), hooks off

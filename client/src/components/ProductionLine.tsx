@@ -49,11 +49,14 @@ export function ProductionLine({ channel, run, accountBusy, pending, onStart, on
   const headIdx = states.findIndex((s) => s !== 'done');
   const head = headIdx === -1 ? STAGES.length - 1 : headIdx;
   const platforms = platformsText(channel);
-  const blockReason = !platforms
-    ? 'Turn on at least one platform (TikTok, YouTube Shorts, Instagram Reels, or Facebook Reels) before making a video.'
-    : accountBusy
-      ? 'Wait for the login check or account switch to finish.'
-      : null;
+  const blockReason = accountBusy ? 'Wait for the login check or account switch to finish.' : null;
+  // Only posting needs a platform: making a video without posting works with every switch off.
+  const postOff = !platforms;
+  const makeOnlyButton = onMakeOnly && (
+    <Button variant={postOff ? 'primary' : 'secondary'} onClick={onMakeOnly} disabled={accountBusy} busy={pending === 'start'}>
+      Make a video, don't post
+    </Button>
+  );
 
   const startedMs = run.startedAt ? Date.parse(run.startedAt) : Number.NaN;
   const endMs = busy || !run.finishedAt ? now : Date.parse(run.finishedAt);
@@ -131,17 +134,15 @@ export function ProductionLine({ channel, run, accountBusy, pending, onStart, on
       <div className="mt-6">
         {run.state === 'idle' && (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-            <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
-              Make and post a video
-            </Button>
-            {onMakeOnly && (
-              <Button variant="secondary" onClick={onMakeOnly} disabled={accountBusy} busy={pending === 'start'}>
-                Make one, don't post
+            {!postOff && (
+              <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
+                Make and post a video
               </Button>
             )}
+            {makeOnlyButton}
             <p className="text-[14px] text-ink-soft">
               Uses {channel.grok_resolution}, {channel.story_video ? '4 story scenes of 15s from ChatGPT\'s picture (1 minute)' : channel.long_video ? '4 scenes of 15s (1 minute)' : `${channel.grok_duration}s`}.{' '}
-              {platforms ? `Posts to ${platforms}.` : 'Posts nowhere yet.'}
+              {platforms ? `Posts to ${platforms}.` : 'Posting is off.'}
             </p>
             {blockReason && <p className="w-full text-[14px] font-medium text-honey-ink">{blockReason}</p>}
           </div>
@@ -175,9 +176,12 @@ export function ProductionLine({ channel, run, accountBusy, pending, onStart, on
               <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
               <span>{run.step}</span>
             </p>
-            <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
-              Make another
-            </Button>
+            {!postOff && (
+              <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
+                Make another
+              </Button>
+            )}
+            {makeOnlyButton}
           </div>
         )}
 
@@ -190,18 +194,24 @@ export function ProductionLine({ channel, run, accountBusy, pending, onStart, on
                 {run.error ?? run.step}
               </span>
             </p>
-            <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
-              Try again
-            </Button>
+            {!postOff && (
+              <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
+                Try again
+              </Button>
+            )}
+            {makeOnlyButton}
           </div>
         )}
 
         {run.state === 'cancelled' && (
           <div className="flex flex-wrap items-center gap-4">
             <p className="flex-1 rounded-[10px] bg-paper px-4 py-3 text-[15px] font-medium">Run stopped.</p>
-            <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
-              Make a video
-            </Button>
+            {!postOff && (
+              <Button variant="primary" onClick={onStart} disabled={blockReason !== null} busy={pending === 'start'}>
+                Make and post a video
+              </Button>
+            )}
+            {makeOnlyButton}
           </div>
         )}
       </div>
