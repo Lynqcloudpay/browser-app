@@ -11,7 +11,7 @@ export function PostingSection({ channel, patch }: { channel: ChannelView; patch
 
   const save = async (
     change: Partial<
-      Pick<ChannelView, 'post_tiktok' | 'post_youtube' | 'post_instagram' | 'post_facebook' | 'youtube_made_for_kids' | 'keep_browser_open' | 'long_video'>
+      Pick<ChannelView, 'post_tiktok' | 'post_youtube' | 'post_instagram' | 'post_facebook' | 'youtube_made_for_kids' | 'keep_browser_open' | 'long_video' | 'story_video'>
     >,
   ) => {
     setSaving(true);
@@ -58,6 +58,16 @@ export function PostingSection({ channel, patch }: { channel: ChannelView; patch
           <span className="block text-[14px] text-ink-soft">
             ChatGPT splits each story into 4 scenes, Grok makes each 15-second scene from the reference image, and they are
             joined into one 60-second video. Uses 4 times the Grok credits and takes about 4 times as long.
+          </span>
+        </Switch>
+      </div>
+      <div className="border-t border-line pt-4">
+        <Switch checked={channel.story_video} disabled={saving} onChange={(v) => void save({ story_video: v })}>
+          <span className="block font-semibold">Story videos (ChatGPT picture + 4 scenes)</span>
+          <span className="block text-[14px] text-ink-soft">
+            ChatGPT's chat makes a picture after "next" and four 15-second scene prompts after "next prompt". Grok starts
+            scene 1 from that picture and every later scene from the previous scene's last frame; the scenes are joined into
+            one 60-second video. Uses 4 times the Grok credits. Turns off 1-minute videos.
           </span>
         </Switch>
       </div>

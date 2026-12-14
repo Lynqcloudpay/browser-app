@@ -104,6 +104,15 @@ export async function makeReelsCopy(videoPath: string): Promise<string> {
   return out;
 }
 
+/** Converts a picture (e.g. WebP from ChatGPT) to JPEG so Grok accepts it as a starting picture. */
+export async function toJpeg(input: string, out: string): Promise<string> {
+  const { ffmpeg } = tools();
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  await execFileAsync(ffmpeg, ['-y', '-v', 'error', '-i', input, '-frames:v', '1', '-q:v', '2', out], { timeout: 60_000 });
+  if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error(`Could not convert ${path.basename(input)} to JPEG.`);
+  return out;
+}
+
 /**
  * Saves the video's last frame as a JPEG (small, so Grok processes it quickly as a starting image). Reads from 0.2 s
  * before the end, so the final frame is always found, and keeps the full resolution.

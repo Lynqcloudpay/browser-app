@@ -27,7 +27,8 @@ import {
   musicDir,
   pickMusicTrack,
 } from './channels';
-import { makeMutedVideo, makeVideoWithSong, makeReelsCopy, concatClips, lastFrame, mediaDuration, addMusicBed } from './audioMix';
+import { makeMutedVideo, makeVideoWithSong, makeReelsCopy, concatClips, lastFrame, mediaDuration, addMusicBed, toJpeg } from './audioMix';
+import { STORY_SCENES, STORY_SECONDS, parseStoryPrompts, isNewStory, type StoryPrompts } from './storyVideo';
 import { LONG_SCENES, SCENE_SECONDS, scenesQuestion, parsePlan, sceneImageLegend, sceneImages, type StoryPlan } from './longVideo';
 import {
   commentForRun,
@@ -1395,6 +1396,227 @@ export class ChannelBrowserAgent {
       }
       throw err;
     }
+  }
+
+  /**
+   * Story videos (storyVideo.ts). In the channel's chat, "next" makes ChatGPT draw ONE picture (the first frame of scene 1),
+   * then "next prompt" makes it write the four 15-second scene prompts. "next prompt" is an owner-requested exception to
+   * the rule that the channel chat only ever gets "next": it is used in story mode ONLY.
+   */
+  public async generateStoryViaChatGPT(
+    say: (step: string) => void
+  ): Promise<{ scriptPackage: ScriptPackage; picturePath: string; prompts: string[] }> {
+    const context = await this.launchContext(false);
+    const pages = context.pages();
+    let page = pages.find((p) => p.url().includes('chatgpt.com'));
+    if (!page) {
+      if (pages.length > 0 && !pages[0].url().includes('grok.com') && !pages[0].url().includes('tiktok.com')) {
+        page = pages[0];
+      } else {
+        page = await context.newPage();
+      }
+    }
+    await page.bringToFront().catch(() => {});
+    await page.waitForTimeout(600);
+
+    const framesDir = FRAMES_DIR;
+    if (!fs.existsSync(framesDir)) fs.mkdirSync(framesDir, { recursive: true });
+    const screenshotPath = path.join(framesDir, `story_state_${Date.now()}.png`);
+
+    const dumpPage = async (): Promise<void> => {
+      if (page && !page.isClosed()) {
+        await page.screenshot({ path: screenshotPath }).catch(() => {});
+        await page.content().then((html) => fs.writeFileSync(screenshotPath.replace(/\.png$/, '.html'), html.slice(0, 2_000_000))).catch(() => {});
+      }
+    };
+
+    try {
+      await this.navigateToMrAppleConversation(page, screenshotPath);
+      await page.bringToFront().catch(() => {});
+      await page.waitForTimeout(1500);
+      for (let i = 0; i < 60 && (await this.chatGptIsWriting(page)); i++) await page.waitForTimeout(1500);
+
+      // Everything on the page BEFORE "next" counts as old: pictures already shown, and the text already written.
+      // Every src counts, loaded or not: an older picture that finishes lazy-loading later must never look new.
+      const beforeSrcs = (await this.chatGptImages(page)).map((i) => i.src).filter(Boolean);
+      const pageTextBefore = await this.rawPageText(page);
+
+      // 1. The picture.
+      say('Asking ChatGPT for the picture…');
+      await this.submitChatGptPrompt(page, 'next');
+      // ChatGPT needs well over 20 s to draw; nothing earlier can be the new picture.
+      const earliest = Date.now() + 20_000;
+      const deadline = Date.now() + 6 * 60 * 1000;
+      let candidate = '';
+      let candidateIndex = -1;
+      let stable = 0;
+      while (Date.now() < deadline) {
+        this.throwIfCancelled();
+        await page.waitForTimeout(3000);
+        await dismissPopups(page).catch(() => {});
+        const imgs = await this.chatGptImages(page);
+        // The LAST new picture in the reply (the composer and sidebar never count).
+        const fresh = imgs.filter((i) => i.src && !i.sidebar && i.width >= 300 && i.complete && !beforeSrcs.includes(i.src));
+        const newest = fresh.length ? fresh[fresh.length - 1] : null;
+        if (newest && newest.src === candidate) {
+          stable++;
+        } else {
+          candidate = newest ? newest.src : '';
+          candidateIndex = newest ? newest.index : -1;
+          stable = newest ? 1 : 0;
+        }
+        // ChatGPT swaps blurry partial pictures while drawing: done only when it has stopped and the picture has stayed.
+        if (candidate && stable >= 3 && Date.now() >= earliest && !(await this.chatGptIsWriting(page))) break;
+      }
+      if (!candidate || stable < 3) {
+        await dumpPage();
+        throw new Error('ChatGPT did not make a picture after "next". Nothing was made in Grok.');
+      }
+
+      const picturePath = await this.saveChatGptPicture(page, candidate, candidateIndex);
+
+      // 2. The four scene prompts.
+      say('Asking ChatGPT for the 4 scene prompts…');
+      const pageTextBefore2 = await this.rawPageText(page);
+      await this.submitChatGptPrompt(page, 'next prompt');
+      const promptDeadline = Date.now() + 6 * 60 * 1000;
+      let parsed: StoryPrompts | null = null;
+      let lastKey = '';
+      let same = 0;
+      while (Date.now() < promptDeadline) {
+        this.throwIfCancelled();
+        await page.waitForTimeout(3000);
+        await dismissPopups(page).catch(() => {});
+        if (await this.chatGptIsWriting(page)) {
+          lastKey = '';
+          same = 0;
+          continue;
+        }
+        const p = parseStoryPrompts(await this.rawPageText(page));
+        if (!p || !isNewStory(p, pageTextBefore2)) {
+          lastKey = '';
+          same = 0;
+          continue;
+        }
+        // Two identical reads in a row: the reply has finished.
+        const key = JSON.stringify(p);
+        same = key === lastKey ? same + 1 : 1;
+        lastKey = key;
+        if (same >= 2) {
+          parsed = p;
+          break;
+        }
+      }
+      if (!parsed) {
+        await dumpPage();
+        throw new Error(
+          `ChatGPT did not finish the ${STORY_SCENES} scene prompts after "next prompt". Nothing was made in Grok.`
+        );
+      }
+
+      this.assertPromptNotUsedBefore(parsed.prompts[0]);
+
+      const ch = getChannel(this.channelId);
+      const channelName = ch?.name?.trim() || 'Story';
+      const title = parsed.title || `${channelName} story`;
+      const hook = parsed.hashtags || ch?.hashtag_hint?.trim() || '';
+      console.log(
+        `[ChannelBrowserAgent-${this.channelId}] Story from ChatGPT: "${title}", ${parsed.prompts.map((p) => p.length).join('/')} chars, picture ${path.basename(picturePath)}`
+      );
+
+      await page.screenshot({ path: screenshotPath }).catch(() => {});
+      if (context !== this.activeInteractiveContext) {
+        await context.close().catch(() => {});
+      }
+
+      const shotBriefs = parsed.prompts.map((prompt, i) => ({
+        shot_number: i + 1,
+        duration_seconds: STORY_SECONDS,
+        scene_description: `Story scene ${i + 1}`,
+        video_prompt: prompt,
+        visual_focus: `Story scene ${i + 1}`,
+        continuity_notes: i === 0 ? 'Starts on the ChatGPT picture' : "Starts on the previous scene's last frame",
+      }));
+
+      return {
+        scriptPackage: {
+          concept_title: title,
+          hook,
+          script_text: parsed.prompts.join('\n\n'),
+          shot_briefs: shotBriefs,
+        },
+        picturePath,
+        prompts: parsed.prompts,
+      };
+    } catch (err: any) {
+      await dumpPage();
+      if (context !== this.activeInteractiveContext) {
+        await context.close().catch(() => {});
+      }
+      throw err;
+    }
+  }
+
+  /** Page text as it is shown (line breaks kept), for the story parser. */
+  private async rawPageText(page: Page): Promise<string> {
+    return page.evaluate(() => document.body.innerText || '').catch(() => '');
+  }
+
+  /** Pictures on the ChatGPT page, in document order. `sidebar` is true inside the composer, forms and navigation. */
+  private async chatGptImages(page: Page): Promise<Array<{ index: number; src: string; complete: boolean; width: number; sidebar: boolean }>> {
+    return page
+      .evaluate(() =>
+        Array.from(document.querySelectorAll('img')).map((img, index) => ({
+          index,
+          src: img.currentSrc || img.src || '',
+          complete: img.complete,
+          width: img.naturalWidth,
+          sidebar: !!img.closest('nav, form, aside'),
+        }))
+      )
+      .catch(() => []);
+  }
+
+  /**
+   * Saves ChatGPT's picture to FRAMES_DIR as PNG or JPEG (WebP is converted). Fetched inside the page so the login
+   * cookies are sent; a screenshot of the picture is used when the fetch is refused.
+   */
+  private async saveChatGptPicture(page: Page, src: string, index: number): Promise<string> {
+    const base64: string | null = await page
+      .evaluate(async (url: string) => {
+        const res = await fetch(url, { credentials: 'include' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...Array.from(bytes.subarray(i, i + 0x8000)));
+        return btoa(bin);
+      }, src)
+      .catch(() => null);
+
+    let buf: Buffer | null = base64 ? Buffer.from(base64, 'base64') : null;
+    if (!buf || buf.length < 20_000) {
+      const shot = path.join(FRAMES_DIR, `story_${Date.now()}_shot.png`);
+      await page.locator('img').nth(index).screenshot({ path: shot });
+      buf = fs.readFileSync(shot);
+    }
+
+    const stamp = Date.now();
+    const isPng = buf.slice(0, 4).toString('hex') === '89504e47';
+    const isJpg = buf.slice(0, 2).toString('hex') === 'ffd8';
+    const isWebp = buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP';
+    if (!isPng && !isJpg && !isWebp) throw new Error('The picture from ChatGPT is not an image file. Nothing was made in Grok.');
+    if (buf.length < 20_000) throw new Error(`The picture from ChatGPT is too small to use (${buf.length} bytes). Nothing was made in Grok.`);
+
+    if (isWebp) {
+      const webp = path.join(FRAMES_DIR, `story_${stamp}.webp`);
+      fs.writeFileSync(webp, buf);
+      const jpg = path.join(FRAMES_DIR, `story_${stamp}.jpg`);
+      await toJpeg(webp, jpg);
+      return jpg;
+    }
+    const out = path.join(FRAMES_DIR, `story_${stamp}.${isPng ? 'png' : 'jpg'}`);
+    fs.writeFileSync(out, buf);
+    return out;
   }
 
   /**
@@ -5145,7 +5367,9 @@ export class ChannelBrowserAgent {
     const ch = getChannel(this.channelId);
     // Make-only: no platform is a target, so their sign-ins are not checked and nothing is posted.
     const post = !options.noPost;
-    const longVideo = options.longVideo ?? !!ch?.long_video;
+    // Story videos (storyVideo.ts) replace the 1-minute mode: the two are exclusive, and story wins.
+    const storyVideo = !!ch?.story_video;
+    const longVideo = !storyVideo && (options.longVideo ?? !!ch?.long_video);
     const targets = {
       tiktok: post && (ch ? !!ch.post_tiktok : true),
       youtube: post && (ch ? !!ch.post_youtube : true),
@@ -5168,7 +5392,7 @@ export class ChannelBrowserAgent {
     console.log('[ChannelBrowserAgent] SEQUENCE STEP 1: Creating prompt and script in ChatGPT...');
     say('Writing a new prompt in ChatGPT…');
     // Grok is prepared in its own tab while ChatGPT writes (both are waiting on remote servers).
-    const prepDuration = longVideo ? SCENE_SECONDS : options.targetDurationSec || ch?.grok_duration || 15;
+    const prepDuration = storyVideo ? STORY_SECONDS : longVideo ? SCENE_SECONDS : options.targetDurationSec || ch?.grok_duration || 15;
     const prepResolution: GrokResolution = options.targetResolution || ch?.grok_resolution || '720p';
     this.grokPreparedAt = 0;
     this.grokPrepAbandoned = false;
@@ -5179,17 +5403,33 @@ export class ChannelBrowserAgent {
     // trend message is sent and no trend is recorded for the video.
     const message = 'next';
     const runTrend: string | null = null;
-    let chatGptResult = await this.retryStep('Writing the prompt in ChatGPT', say, async (n) => {
-      if (n > 1) say('Writing a new prompt in ChatGPT (second try)…');
-      return this.generatePromptViaChatGPT(false, message);
-    });
+    let chatGptResult: { scriptPackage: ScriptPackage; screenshotPath?: string };
+    let storyPicture: string | null = null;
+    let storyPrompts: string[] = [];
+    if (storyVideo) {
+      // Story mode: ChatGPT's picture (scene 1's first frame) and four scene prompts, from its channel chat.
+      const story = await this.retryStep('Getting the story from ChatGPT', say, async (n) => {
+        if (n > 1) say('Getting the story from ChatGPT (second try)…');
+        return this.generateStoryViaChatGPT(say);
+      });
+      storyPicture = story.picturePath;
+      storyPrompts = story.prompts;
+      chatGptResult = { scriptPackage: story.scriptPackage };
+    } else {
+      chatGptResult = await this.retryStep('Writing the prompt in ChatGPT', say, async (n) => {
+        if (n > 1) say('Writing a new prompt in ChatGPT (second try)…');
+        return this.generatePromptViaChatGPT(false, message);
+      });
+    }
 
     // Never make the same video twice: a title that copies an earlier video's distinctive phrase ("SNOOT DANCE") asks
     // ChatGPT for a different idea, at most twice. Nothing is spent yet; Grok has not been asked.
     // A winning video's idea may come back on purpose (the manager repeats what gets views): only non-winners count.
     const winners = new Set(winnerTitles(this.channelId));
     const earlier = recentTitles(this.channelId).filter((t) => !winners.has(t));
-    for (let tries = 0; ; tries++) {
+    // Story mode skips this check: the story's prompts come from one "next prompt" answer, and asking again would
+    // mean a new picture and new scenes (more ChatGPT work for a title that is only a label).
+    for (let tries = 0; !storyVideo; tries++) {
       const copied = repeatsEarlierIdea(chatGptResult.scriptPackage.concept_title, earlier);
       if (!copied) break;
       console.warn(`[ChannelBrowserAgent-${this.channelId}] "${chatGptResult.scriptPackage.concept_title}" repeats "${copied}".`);
@@ -5205,7 +5445,7 @@ export class ChannelBrowserAgent {
 
     // Smart feature: Jev rates the title. A weak one asks ChatGPT for another idea once (nothing is spent yet).
     let hookScore: number | null = null;
-    if (smartOn(this.channelId, 'hookCheck')) {
+    if (!storyVideo && smartOn(this.channelId, 'hookCheck')) {
       say('Checking how appealing the title is…');
       hookScore = await rateHook(this.channelId, chatGptResult.scriptPackage.concept_title, chatGptResult.scriptPackage.hook);
       console.log(`[ChannelBrowserAgent-${this.channelId}] Hook score ${hookScore ?? 'n/a'} for "${chatGptResult.scriptPackage.concept_title}".`);
@@ -5226,7 +5466,7 @@ export class ChannelBrowserAgent {
     }
 
     const scriptPkg = chatGptResult.scriptPackage;
-    const grokPrompt = scriptPkg.shot_briefs[0]?.video_prompt;
+    const grokPrompt = storyVideo ? storyPrompts[0] : scriptPkg.shot_briefs[0]?.video_prompt;
     if (!grokPrompt || grokPrompt.length < 50) {
       throw new Error(`Master prompt from ChatGPT is empty or too short (${grokPrompt?.length || 0} chars). Aborting.`);
     }
@@ -5243,7 +5483,7 @@ export class ChannelBrowserAgent {
     console.log('[ChannelBrowserAgent] SEQUENCE STEP 2: Generating the video in Grok Imagine...');
     // If Grok's server fails ("Server failed to respond"), stop and say so. No automatic retry: it fails the same way at
     // 480p and 720p, and every attempt may use Grok credits.
-    const effDuration = longVideo ? SCENE_SECONDS : options.targetDurationSec || ch?.grok_duration || 15;
+    const effDuration = storyVideo ? STORY_SECONDS : longVideo ? SCENE_SECONDS : options.targetDurationSec || ch?.grok_duration || 15;
     const effResolution: GrokResolution = options.targetResolution || ch?.grok_resolution || '720p';
 
     // A 1-minute video: ChatGPT (temporary chat) splits the story into scenes before any Grok credit is spent.
@@ -5282,7 +5522,11 @@ export class ChannelBrowserAgent {
       placePicture = await picture('place picture', placePrompt, placeRef ? [placeRef] : [], `place_${jobId}.jpg`);
       this.throwIfCancelled();
     }
-    const scenePrompts = plan ? plan.scenes.map((s, i) => sceneImageLegend(i + 1) + s) : [grokPrompt];
+    const scenePrompts = storyVideo
+      ? storyPrompts
+      : plan
+        ? plan.scenes.map((s, i) => sceneImageLegend(i + 1) + s)
+        : [grokPrompt];
 
     const generate = async (prompt: string, shot: number, startImage?: string, images?: Array<{ path: string; role: GrokImageRole }>) => {
       const label = scenePrompts.length > 1 ? `scene ${shot} of ${scenePrompts.length}` : 'the video';
@@ -5319,6 +5563,8 @@ export class ChannelBrowserAgent {
     // Mr. Marshmallow, the cast and the place as references, in the order sceneImageLegend names them.
     for (let i = 0; i < scenePrompts.length; i++) {
       let startImage: string | undefined;
+      // Story mode: scene 1 starts on ChatGPT's picture (attached as the single starting picture).
+      if (storyVideo && i === 0) startImage = storyPicture || undefined;
       if (i > 0) {
         startImage = path.join(FRAMES_DIR, `last_${jobId}_scene${i}.jpg`);
         await lastFrame(clips[i - 1].videoPath, startImage);

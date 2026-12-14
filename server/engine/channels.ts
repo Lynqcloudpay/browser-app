@@ -33,6 +33,8 @@ export interface Channel {
   hold_flagged_videos: boolean;
   /** One-minute videos: the story is made as 4 Grok scenes of 15 s, joined (longVideo.ts). */
   long_video: boolean;
+  /** Story videos: a ChatGPT picture, then 4 Grok scenes of 15 s from it, joined (storyVideo.ts). Exclusive with long_video. */
+  story_video: boolean;
   /** TikTok audio: keep Grok's sound, mute it and use the channel's own song, or mute it and pick a TikTok sound. */
   tiktok_audio: TikTokAudio;
   /** Name of the TikTok library sound to search for (tiktok_audio = 'tiktok_sound'). */
@@ -216,6 +218,7 @@ function rowToChannel(row: any): Channel {
     keep_browser_open: row.keep_browser_open === undefined || row.keep_browser_open === null ? true : Boolean(row.keep_browser_open),
     hold_flagged_videos: Boolean(row.hold_flagged_videos),
     long_video: Boolean(row.long_video),
+    story_video: Boolean(row.story_video),
     tiktok_audio: asTikTokAudio(row.tiktok_audio),
     tiktok_sound: row.tiktok_sound || '',
     youtube_audio: asYouTubeAudio(row.youtube_audio),
@@ -275,6 +278,7 @@ export function exportChannelsToSeeds(): void {
       keep_browser_open: c.keep_browser_open,
       hold_flagged_videos: c.hold_flagged_videos,
       long_video: c.long_video,
+      story_video: c.story_video,
       tiktok_audio: c.tiktok_audio,
       tiktok_sound: c.tiktok_sound,
       youtube_audio: c.youtube_audio,
@@ -552,9 +556,19 @@ export function updateChannel(id: number, patch: Partial<Channel>): Channel {
     updates.push('schedule_enabled = ?');
     params.push(patch.schedule_enabled ? 1 : 0);
   }
-  if (patch.long_video !== undefined) {
+  // The two 1-minute modes are exclusive. Turning one on turns the other off; when one patch sets both to true, the
+  // story mode wins.
+  let longVal = patch.long_video;
+  let storyVal = patch.story_video;
+  if (storyVal === true) longVal = false;
+  else if (longVal === true) storyVal = false;
+  if (longVal !== undefined) {
     updates.push('long_video = ?');
-    params.push(patch.long_video ? 1 : 0);
+    params.push(longVal ? 1 : 0);
+  }
+  if (storyVal !== undefined) {
+    updates.push('story_video = ?');
+    params.push(storyVal ? 1 : 0);
   }
   if (patch.hold_flagged_videos !== undefined) {
     updates.push('hold_flagged_videos = ?');

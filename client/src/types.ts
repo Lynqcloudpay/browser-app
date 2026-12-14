@@ -29,6 +29,8 @@ export interface Channel {
   post_facebook: boolean;
   /** One-minute videos: 4 Grok scenes of 15 seconds, joined into one video. */
   long_video: boolean;
+  /** Story videos: ChatGPT picture + 4 Grok scenes of 15 seconds, joined. Exclusive with long_video. */
+  story_video: boolean;
   youtube_made_for_kids: boolean;
   /** Keep the channel's browser window open between videos (on by default). */
   keep_browser_open: boolean;

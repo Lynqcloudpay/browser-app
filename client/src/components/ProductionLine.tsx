@@ -140,7 +140,7 @@ export function ProductionLine({ channel, run, accountBusy, pending, onStart, on
               </Button>
             )}
             <p className="text-[14px] text-ink-soft">
-              Uses {channel.grok_resolution}, {channel.long_video ? '4 scenes of 15s (1 minute)' : `${channel.grok_duration}s`}.{' '}
+              Uses {channel.grok_resolution}, {channel.story_video ? '4 story scenes of 15s from ChatGPT\'s picture (1 minute)' : channel.long_video ? '4 scenes of 15s (1 minute)' : `${channel.grok_duration}s`}.{' '}
               {platforms ? `Posts to ${platforms}.` : 'Posts nowhere yet.'}
             </p>
             {blockReason && <p className="w-full text-[14px] font-medium text-honey-ink">{blockReason}</p>}

@@ -138,6 +138,14 @@ scripts/               setup.mjs, bootstrap.sh, dailyRun.ts (launchd entry), you
   Loop / Reference; Reference is Grok's default). The code prepends `sceneImageLegend` to each scene prompt so the numbers
   never drift. `concatClips` joins the clips. 4 videos + 2 pictures per video; attempt limit 60 min. Long messages to
   ChatGPT are pasted (clipboard), never typed (`keyboard.type` sent every line as its own message).
+- **Story videos** (`channels.story_video`, channel page → "Story videos"; `server/engine/storyVideo.ts`,
+  `generateStoryViaChatGPT`; exclusive with 1-minute videos, story wins): for general-audience channels. In the channel's
+  own chat the app sends "next" (ChatGPT draws ONE picture, saved from the page; WebP is converted to JPEG), then
+  "next prompt" (the owner's one exception to "only ever next", story mode only), which returns "Prompt 1 … Prompt 4"
+  headings (`parseStoryPrompts` reads the newest block; title from a "Title:" line, else Prompt 1's heading name;
+  hashtags from a #-line). Scene 1 is made in Grok with that picture attached; scenes 2–4 start from the previous
+  scene's last frame; 4 × 15 s joined. The picture and title readers were written without a live ChatGPT page: if a
+  run fails there, the page is saved as `storage/frames/story_state_*.html`.
 - **Make one, don't post** (`POST /channels/:id/run` with `noPost: true`, optional `longVideo` override): makes and checks
   the video, posts nowhere, skips platform sign-ins; the video waits on the Videos page for "Post now".
 - **Claude films** (`server/engine/claudeFilm.ts`, page #/films): runs the `claude` CLI headless in `~/lemo-opuscar`

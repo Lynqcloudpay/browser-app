@@ -225,7 +225,8 @@ async function makeVideoUnattended(
   options: { targetDurationSec: number; targetResolution: GrokResolution; noPost?: boolean; longVideo?: boolean },
   hooks: Hooks
 ): Promise<PipelineResult> {
-  const limitMs = (options.longVideo ?? !!getChannel(channelId)?.long_video) ? LONG_ATTEMPT_LIMIT_MS : ATTEMPT_LIMIT_MS;
+  const ch = getChannel(channelId);
+  const limitMs = (options.longVideo ?? !!ch?.long_video) || !!ch?.story_video ? LONG_ATTEMPT_LIMIT_MS : ATTEMPT_LIMIT_MS;
   for (let attempt = 1; ; attempt++) {
     let videoMade = false;
     const onJob = (id: string) => {

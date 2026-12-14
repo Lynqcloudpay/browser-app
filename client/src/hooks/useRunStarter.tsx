@@ -16,7 +16,9 @@ export function useRunStarter() {
   const start = async (ch: Channel, opts: { noPost?: boolean } = {}): Promise<void> => {
     if (startingId !== null) return;
     const platforms = platformsText(ch);
-    const length = ch.long_video ? 'a 1-minute video (4 Grok scenes, joined)' : 'the video';
+    const length = ch.story_video
+      ? 'a story video (ChatGPT picture + 4 Grok scenes, joined)'
+      : ch.long_video ? 'a 1-minute video (4 Grok scenes, joined)' : 'the video';
     if (opts.noPost) {
       const ok = await confirm({
         title: `Make a video for ${ch.name} without posting?`,
