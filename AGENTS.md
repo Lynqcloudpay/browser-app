@@ -102,6 +102,9 @@ scripts/               setup.mjs, bootstrap.sh, dailyRun.ts (launchd entry), you
 - **Repeated ideas:** before Grok, `repeatsEarlierIdea` rejects a title sharing a distinctive two-word phrase with ONE
   earlier title ("snoot dance"); phrases in 2+ titles are the channel's style. ChatGPT is asked again (max 2), then the
   run stops with nothing spent. Smart prompts must never present winning titles as examples: ChatGPT copied one.
+- **TikTok "Failed to publish"** after Post (seen with a library sound): `clickTikTokRetry` presses TikTok's own Retry on that
+  row (it re-sends the same post, so no duplicate), up to 3 times, re-checking `tikTokPostOutcome` after each. Never re-upload
+  (a new upload added another row). Only after 3 failed retries is it reported as unconfirmed.
 - **YouTube "Verify it's you"** is never clicked through: before Publish the upload fails with a clear message; after
   Publish it is reported as unconfirmed (never a failure, or the repost could post twice).
 - **Smart features** (`server/engine/insights.ts`, channel page → Smart features; master switch + one switch each, all off by

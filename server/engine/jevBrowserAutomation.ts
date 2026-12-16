@@ -4015,7 +4015,15 @@ export class ChannelBrowserAgent {
         // and can still list it as "Failed to publish". Watch this post's row for a while.
         if (isPublished) {
           // With a library sound TikTok renders the video after Post, so the row must stay healthy for a minute.
-          const outcome = await tikTokPostOutcome(page, cleanCaption, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
+          let outcome = await tikTokPostOutcome(page, cleanCaption, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
+          // TikTok's own "Retry" on the failed row re-sends that same post (no new upload, so no duplicate). Press it up
+          // to 3 times, with a pause, before giving up. Only a row that starts like this video's caption is touched.
+          for (let retry = 1; outcome === 'failed' && retry <= 3; retry++) {
+            console.log(`[ChannelBrowserAgent] TikTok shows "Failed to publish": pressing its Retry (${retry}/3).`);
+            if (!(await clickTikTokRetry(page, cleanCaption))) break;
+            await page.waitForTimeout(20_000);
+            outcome = await tikTokPostOutcome(page, cleanCaption, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
+          }
           if (outcome === 'failed') {
             const snap = path.join(FRAMES_DIR, `tiktok_failed_${Date.now()}.png`);
             await page.screenshot({ path: snap }).catch(() => {});
@@ -6042,6 +6050,35 @@ export function pickSoundResult(rows: Array<{ title: string; desc: string }>, ti
     if (sameWords >= 0) return sameWords;
   }
   return rows.findIndex((r) => norm(r.title).includes(want) && byArtist(r));
+}
+
+/**
+ * On TikTok Studio's Posts page: press "Retry" on the "Failed to publish" row whose text starts like `title`.
+ * False when there is no such row or button.
+ */
+export async function clickTikTokRetry(page: Page, title: string): Promise<boolean> {
+  const start = title.replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!start) return false;
+  const buttons = page.getByRole('button', { name: /^\s*retry\s*$/i }).filter({ visible: true });
+  const n = await buttons.count().catch(() => 0);
+  for (let i = 0; i < n; i++) {
+    const rowText: string = await buttons
+      .nth(i)
+      .evaluate((el) => {
+        let node: HTMLElement | null = el as HTMLElement;
+        for (let up = 0; up < 8 && node; up++, node = node.parentElement) {
+          const t = (node.innerText || '').replace(/\s+/g, ' ').trim();
+          if (/failed to publish/i.test(t) && t.length > 40) return t.slice(0, 400);
+        }
+        return '';
+      })
+      .catch(() => '');
+    if (rowText.startsWith(start) && /failed to publish/i.test(rowText)) {
+      await buttons.nth(i).click({ timeout: 10000 }).catch(() => {});
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
