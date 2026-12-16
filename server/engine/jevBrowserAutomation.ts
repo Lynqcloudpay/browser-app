@@ -6022,7 +6022,7 @@ export function parseSoundQuery(query: string): { title: string; artist: string 
 
 /**
  * Which TikTok search result to use: an exact title match first (by the artist, when one is given), then a title that
- * contains the wanted words. -1 when nothing fits, so a wrong song is never picked.
+ * is the whole typed text ("Title - Version"), then a title that contains the wanted words. -1 when nothing fits, so a wrong song is never picked.
  */
 export function pickSoundResult(rows: Array<{ title: string; desc: string }>, title: string, artist = ''): number {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ').trim();
@@ -6032,6 +6032,15 @@ export function pickSoundResult(rows: Array<{ title: string; desc: string }>, ti
   const byArtist = (r: { desc: string }) => !artist || squash(r.desc).includes(squash(artist));
   const exact = rows.findIndex((r) => norm(r.title) === want && byArtist(r));
   if (exact >= 0) return exact;
+  if (artist) {
+    // The dash may belong to the title itself ("Papaoutai - Afro Soul" by mikeeysmind): as typed first, then the same
+    // words with other punctuation ("Papaoutai (Afro Soul)").
+    const typed = `${title} - ${artist}`.toLowerCase();
+    const asTyped = rows.findIndex((r) => r.title.trim().toLowerCase() === typed);
+    if (asTyped >= 0) return asTyped;
+    const sameWords = rows.findIndex((r) => norm(r.title) === norm(typed));
+    if (sameWords >= 0) return sameWords;
+  }
   return rows.findIndex((r) => norm(r.title).includes(want) && byArtist(r));
 }
 

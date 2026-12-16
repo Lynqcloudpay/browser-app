@@ -43,6 +43,23 @@ async function run(): Promise<void> {
   );
   assert.strictEqual(pickSoundResult(rows, 'Chicken Banana', 'CrazyMusicChannel'), 3, 'creator name from the sound page (no spaces) still matches');
 
+  // A dash can belong to the song's own title: TikTok's real results for "Papaoutai - Afro Soul" (Dec 15) were refused
+  // because "Afro Soul" was taken for the artist.
+  const afro = [
+    { title: 'original sound - c.iciw', desc: '01:01 · AH' },
+    { title: 'Papaoutai (Afro Soul)', desc: '00:59 · F4ST' },
+    { title: 'Papaoutai - Afro Soul', desc: '01:00 · mikeeysmind & Chil77' },
+    { title: 'Papaoutai', desc: '03:52 · Stromae' },
+  ];
+  const pickTyped = (list: typeof afro, typed: string) => {
+    const q = parseSoundQuery(typed);
+    return pickSoundResult(list, q.title, q.artist);
+  };
+  assert.strictEqual(pickTyped(afro, 'Papaoutai - Afro Soul'), 2, 'the title exactly as typed, dash included');
+  assert.strictEqual(pickTyped(afro.slice(0, 2), 'Papaoutai - Afro Soul'), 1, 'same title with other punctuation');
+  assert.strictEqual(pickTyped(afro, 'Papaoutai - Stromae'), 3, 'a real artist still wins');
+  assert.strictEqual(pickTyped(afro, 'Papaoutai - Nobody'), -1, 'an artist that is not there never falls back to another version');
+
   // 1a. Pasted TikTok sound links
   assert.deepStrictEqual(parseTikTokSoundLink('https://www.tiktok.com/music/Chicken-Banana-7465696476092042006?is_from_webapp=1&sender_device=pc'), {
     url: 'https://www.tiktok.com/music/Chicken-Banana-7465696476092042006', id: '7465696476092042006', slugTitle: 'Chicken Banana',
