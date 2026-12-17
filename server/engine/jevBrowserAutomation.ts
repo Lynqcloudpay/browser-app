@@ -4121,8 +4121,10 @@ export class ChannelBrowserAgent {
       }
 
       // Click Create / New post in the left sidebar or top bar
+      // Dec 2026: Instagram dropped "Create"; the sidebar shows "Post", "Live video", "Ad" directly.
       const createCandidates = [
         page.locator('a:has(svg[aria-label="New post"]), a:has(svg[aria-label="Create"]), [role="button"]:has(svg[aria-label="New post"])'),
+        page.locator('a:has(svg[aria-label="Post"]), [role="button"]:has(svg[aria-label="Post"])'),
         page.locator('svg[aria-label="New post"], svg[aria-label="Create"]'),
         page.getByRole('link', { name: /^\s*Create\s*$/i }),
         page.locator('span:text-is("Create")'),

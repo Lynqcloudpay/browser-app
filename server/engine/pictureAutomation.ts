@@ -1083,6 +1083,7 @@ export class PictureBrowserAgent {
 
       const createCandidates = [
         page.locator('a:has(svg[aria-label="New post"]), a:has(svg[aria-label="Create"]), [role="button"]:has(svg[aria-label="New post"])'),
+        page.locator('a:has(svg[aria-label="Post"]), [role="button"]:has(svg[aria-label="Post"])'),
         page.locator('svg[aria-label="New post"], svg[aria-label="Create"]'),
         page.getByRole('link', { name: /^\s*Create\s*$/i }),
         page.locator('span:text-is("Create")'),
