@@ -4020,7 +4020,10 @@ export class ChannelBrowserAgent {
           // to 3 times, with a pause, before giving up. Only a row that starts like this video's caption is touched.
           for (let retry = 1; outcome === 'failed' && retry <= 3; retry++) {
             console.log(`[ChannelBrowserAgent] TikTok shows "Failed to publish": pressing its Retry (${retry}/3).`);
-            if (!(await clickTikTokRetry(page, cleanCaption))) break;
+            if (!(await clickTikTokRetry(page, cleanCaption))) {
+              console.warn('[ChannelBrowserAgent] No Retry could be pressed on that TikTok row.');
+              break;
+            }
             await page.waitForTimeout(20_000);
             outcome = await tikTokPostOutcome(page, cleanCaption, soundName ? 150_000 : 30_000, soundName ? 60_000 : 0);
           }
@@ -5936,7 +5939,7 @@ export function pickTikTokLink(items: Array<{ href: string; text: string }>, tit
   const clean = (h: string) => h.split('?')[0];
   const start = title.replace(/\s+/g, ' ').trim().slice(0, 30);
   if (start) {
-    const row = videos.find((v) => v.text.replace(/\s+/g, ' ').includes(start) && !/failed to publish/i.test(v.text));
+    const row = videos.find((v) => v.text.replace(/\s+/g, ' ').includes(start) && !TIKTOK_FAILED_ROW.test(v.text));
     if (row) return clean(row.href);
     // Rows were found but none is this post (or only failed ones): no link rather than another video's link.
     if (videos.some((v) => v.text.trim().length > 0)) return null;
@@ -6052,30 +6055,35 @@ export function pickSoundResult(rows: Array<{ title: string; desc: string }>, ti
   return rows.findIndex((r) => norm(r.title).includes(want) && byArtist(r));
 }
 
+/** TikTok Studio's words on a row it could not publish; the second one replaces Retry once TikTok gives up on it. */
+const TIKTOK_FAILED_ROW = /failed to publish|re-?upload your video/i;
+
 /**
  * On TikTok Studio's Posts page: press "Retry" on the "Failed to publish" row whose text starts like `title`.
- * False when there is no such row or button.
+ * TikTok's Retry is plain text inside divs (no <button>, no role), so it is found by its text, not its role.
+ * False when there is no such row or Retry, or the click did not go through.
  */
 export async function clickTikTokRetry(page: Page, title: string): Promise<boolean> {
   const start = title.replace(/\s+/g, ' ').trim().slice(0, 30);
   if (!start) return false;
-  const buttons = page.getByRole('button', { name: /^\s*retry\s*$/i }).filter({ visible: true });
-  const n = await buttons.count().catch(() => 0);
+  const retries = page.getByText(/^\s*retry\s*$/i).filter({ visible: true });
+  const n = await retries.count().catch(() => 0);
   for (let i = 0; i < n; i++) {
-    const rowText: string = await buttons
+    // The first parent that says more than "Failed to publish / Retry" is this row's title block. Going further up
+    // would reach the whole list, which starts with another video's title.
+    const rowText: string = await retries
       .nth(i)
       .evaluate((el) => {
         let node: HTMLElement | null = el as HTMLElement;
-        for (let up = 0; up < 8 && node; up++, node = node.parentElement) {
+        for (let up = 0; up < 10 && node; up++, node = node.parentElement) {
           const t = (node.innerText || '').replace(/\s+/g, ' ').trim();
-          if (/failed to publish/i.test(t) && t.length > 40) return t.slice(0, 400);
+          if (t.replace(/failed to publish|retry|\d+:\d\d/gi, '').trim()) return t.replace(/^(\d+:)?\d+:\d\d\s*/, '');
         }
         return '';
       })
       .catch(() => '');
     if (rowText.startsWith(start) && /failed to publish/i.test(rowText)) {
-      await buttons.nth(i).click({ timeout: 10000 }).catch(() => {});
-      return true;
+      return retries.nth(i).click({ timeout: 10000 }).then(() => true, () => false);
     }
   }
   return false;
@@ -6103,7 +6111,7 @@ export function tikTokRowsFor(pageText: string, title: string): string[] {
 /**
  * On TikTok Studio's Posts page, after Post: did TikTok publish this video?
  *  - "ok" as soon as one row with this title is healthy (a date or "under review") and stays so for `stableMs`;
- *  - "failed" only when EVERY row with this title says "Failed to publish" for 45 s in a row (with reloads). An
+ *  - "failed" only when EVERY row with this title says "Failed to publish" (or "Re-upload your video") for 45 s in a row (with reloads). An
  *    older failed attempt of the same video must not hide a new post that is still appearing in the list;
  *  - "unknown" otherwise (treated as posted, as before).
  */
@@ -6120,8 +6128,8 @@ export async function tikTokPostOutcome(
   while (Date.now() < deadline) {
     const text = await page.evaluate(() => document.body.innerText || '').catch(() => '');
     const rows = tikTokRowsFor(text, title);
-    const healthy = rows.some((r) => !/failed to publish|publishing|processing|uploading/i.test(r));
-    const allFailed = rows.length > 0 && rows.every((r) => /failed to publish/i.test(r));
+    const healthy = rows.some((r) => !TIKTOK_FAILED_ROW.test(r) && !/publishing|processing|uploading/i.test(r));
+    const allFailed = rows.length > 0 && rows.every((r) => TIKTOK_FAILED_ROW.test(r));
     if (healthy) {
       failSince = 0;
       okSince = okSince || Date.now();
